@@ -1,9 +1,9 @@
 # rpg-media — spécification v1
 
-Statut : proposition du 2026-10-11, à revoir. Les conventions communes et le
-contrat d'identité sont encore en `todo` dans les tâches plateforme 01 et 02.
-Cette proposition prépare leur intégration ; leur validation est un prérequis
-à la revue PASS et au développement de la tâche media 02.
+Statut : proposition du 2026-10-11 alignée sur les contrats plateforme
+[conventions](../../docs/conventions-inter-services.md) et
+[identité](../../docs/identity-v1.md), validés PASS. Revue indépendante de
+cette spec requise avant le développement de la tâche media 02.
 
 ## Périmètre et décisions proposées
 
@@ -136,7 +136,8 @@ présenter un audio incomplet comme réussi.
 
 Base `/api/v1`, OpenAPI `/api/docs` et `/api/openapi.json`, santé `/healthz`.
 `lang=en|fr`, défaut `en`, sélectionne les libellés ; les champs localisés
-complets restent `{en,fr}`. `limit` : 1 à 100, défaut 20 ; `offset` >= 0.
+complets restent `{en,fr}`, explicitement déclarés dans OpenAPI.
+`limit` : 1 à 200, défaut 50 ; `offset` >= 0.
 Les listes retournent `{items, total, limit, offset}`.
 
 | Méthode et route | Contrat |
@@ -152,27 +153,36 @@ Les listes retournent `{items, total, limit, offset}`.
 URLs stables mais protégées : `Cache-Control: private, max-age=3600`, jamais
 de cache public pour les assets privés. L'autorisation précède le traitement
 conditionnel et les réponses de fichiers. Les interfaces navigateur utilisent
-le mécanisme d'identité qui sera retenu par la plateforme.
+une session locale de la façade consommatrice et son proxy serveur, selon le
+SSO par redirection hub du contrat plateforme ; aucun JWT dans l'URL.
 
-Proposition d'erreur unique à aligner sur la convention commune :
-`{error: {code, message, details, request_id}}`. Codes HTTP : 401 identité
+Enveloppe d'erreur commune :
+`{error: {code, message, details}, request_id}` ; details est une liste.
+Codes HTTP : 401 identité
 absente/invalide, 403 portée insuffisante, 404 ressource absente ou invisible,
 422 requête invalide, 429 quota/budget, 503 fournisseur indisponible.
 Un échec différé de fournisseur figure dans le job `failed`.
 
 ## Identité et autorisation
 
-Contrat provisoire aligné sur le ticket plateforme 02 : JWT utilisateur signé
-par le hub, JWKS, claims `sub`, `roles`, `campaigns` ; jetons de service à portée
-limitée ; émetteur de dev pour travailler sans hub. Algorithme, émetteur,
-audience, expiration et scopes exacts restent à fixer par ce contrat.
+JWT RS256, typ `at+jwt`, audience unique `rpg-media`, issuer hub configuré,
+JWKS public de confiance, claims obligatoires `sub`, `roles`, `campaigns`,
+`scope`, `token_use`, `iss`, `aud`, `iat`, `nbf`, `exp`, `jti` UUID.
+Durée maximale 15 min utilisateur et 5 min service. Scopes : `media:read`
+pour listes/jobs/assets/styles, `media:generate` pour images/voix.
+Émetteur dev explicitement activé hors production, référence JWT copiée
+depuis la plateforme, sans dépendance à une bibliothèque commune.
 
 L'identité vient du jeton vérifié, jamais d'un `owner_sub` fourni par le client.
 Un utilisateur accède à ses assets dans ses campagnes ; un MJ aux assets de
-sa campagne selon les règles du contrat commun. Un service doit avoir la
+sa campagne selon les règles du contrat commun. Un joueur ne voit que ses
+assets et les assets explicitement révélés à sa campagne ; révélation
+enregistrée dans les métadonnées, jamais déduite du seul lien à une campagne.
+Un service doit avoir la
 portée de génération ou lecture et une campagne autorisée explicite. Les
 listes, jobs, fichiers et cache appliquent ces contrôles. Aucun accès privé
-anonyme. Le transport stdio utilise une identité configurée et limitée,
+anonyme. Le transport stdio utilise un fichier privé `RPG_TOKEN_FILE`
+relu et vérifié avant chaque appel protégé,
 jamais une exemption d'autorisation.
 
 ## MCP et cohérence
@@ -214,7 +224,7 @@ squelette doivent continuer à passer. Aucun appel fournisseur réel en CI.
 ## Questions ouvertes et hors v1
 
 Prérequis techniques : conventions plateforme 01 et contrat identité 02
-validés ; format d'erreur, scopes, SSO et claims définitifs à intégrer.
+validés PASS ; adoption par l'implémentation contrôlée dans les tâches 02–07.
 Le job historique `factory/001-openrouter-free-images` mentionné par le ticket
 n'est pas présent dans le répertoire factory d'AIGM consulté ; les modules
 sources disponibles sont repris comme références.
