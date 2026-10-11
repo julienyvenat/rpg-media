@@ -34,7 +34,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         membership=membership if membership is not None else HubMembership(
             os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE')),
         limits=limits if limits is not None else Limits.from_env())
-    mcp = create_mcp()
+    identity=IdentityVerifier(settings)
+    mcp = create_mcp(queue,store,identity)
     allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
     allowed_hosts.extend(h.strip() for h in os.environ.get("MEDIA_ALLOWED_HOSTS", "").split(",") if h.strip())
     mcp_app = mcp.streamable_http_app(json_response=True, stateless_http=True,
@@ -56,7 +57,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
                   openapi_url="/api/openapi.json", lifespan=lifespan)
     app.state.mcp = mcp
     app.state.store = store
-    app.state.identity = IdentityVerifier(settings)
+    app.state.identity = identity
     app.state.queue = queue
 
     def error(request, status, headers=None, reason=None):

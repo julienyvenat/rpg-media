@@ -18,8 +18,10 @@ def main(argv: list[str] | None = None) -> int:
         from rpg_media.core.observability import LOG_CONFIG
         uvicorn.run(create_app(), host=args.host, port=args.port, log_config=LOG_CONFIG, access_log=False)
     elif args.cmd == "mcp":
+        from rpg_media.api.app import create_app
         from rpg_media.mcp.server import create_mcp
-        create_mcp().run("stdio")
+        app=create_app(run_worker=False)
+        create_mcp(app.state.queue,app.state.store,app.state.identity,transport='stdio').run('stdio')
     return 0
 
 

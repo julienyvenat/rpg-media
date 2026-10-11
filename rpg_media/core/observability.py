@@ -11,12 +11,12 @@ LOGGER = logging.getLogger("rpg.media")
 
 class JsonFormatter(logging.Formatter):
     def format(self, record):
-        event = "http_request" if record.name == "rpg.media" and getattr(record, "event", None) == "http_request" else "library_event"
-        message = "HTTP request completed" if event == "http_request" else "Library event"
+        event = getattr(record,'event',None) if record.name=='rpg.media' and getattr(record,'event',None) in ('http_request','mcp_tool') else 'library_event'
+        message = 'HTTP request completed' if event=='http_request' else 'MCP invocation completed' if event=='mcp_tool' else 'Library event'
         fields = {"timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                   "level": record.levelname, "service": "rpg-media", "event": event, "message": message}
         if record.name == "rpg.media":
-            for key in ("request_id", "method", "route", "status", "duration_ms"):
+            for key in ("request_id", "method", "route", "status", "duration_ms", "tool"):
                 if hasattr(record, key):
                     fields[key] = getattr(record, key)
         return json.dumps(fields, ensure_ascii=False)

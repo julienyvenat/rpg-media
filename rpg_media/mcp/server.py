@@ -1,13 +1,174 @@
 from __future__ import annotations
 
-from mcp.server.mcpserver import MCPServer
+from contextlib import asynccontextmanager
+import json
+import os
+import stat
+from time import perf_counter
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent
+from pydantic import Field, ValidationError
+
+from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, job_view, styles_view
+from rpg_media.core.identity import require_scope
+from rpg_media.core.jobs import JobError
+from rpg_media.core.observability import LOGGER
+from rpg_media.providers.images import ProviderError
+
+TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles'}
 
 
-def create_mcp() -> MCPServer:
-    server = MCPServer("rpg-media", instructions="Service rpg-media de la plateforme JDR.")
+async def normalize_tool_errors(ctx,call_next):
+    result=await call_next(ctx)
+    parsed=CallToolResult.model_validate(result) if ctx.method=='tools/call' and isinstance(result,dict) else result
+    if ctx.method=='tools/call' and isinstance(parsed,CallToolResult) and parsed.is_error and parsed.structured_content is None:
+        # SDK argument validation happens before the tool body.
+        name=(ctx.params or {}).get('name')
+        request=ctx.request
+        ident=getattr(request.state,'request_id',None) if request is not None else None
+        ident=ident or str(uuid4())
+        code='validation_error' if name in TOOLS else 'not_found'
+        payload={'error':{'code':code,'message':'Request failed','details':[]},'request_id':ident}
+        LOGGER.info('MCP invocation completed',extra={'event':'mcp_tool','request_id':ident,
+                    'tool':name if name in TOOLS else 'unknown','status':code,'duration_ms':0})
+        return CallToolResult(content=[TextContent(text=json.dumps(payload))],structuredContent=payload,isError=True)
+    return result
 
-    @server.tool(description="Vérifier que le service rpg-media répond et connaître sa version.")
-    def service_info() -> dict:
-        return {"service": "rpg-media", "version": "0.1.0"}
+
+def private_token(path):
+    if not path:
+        raise HTTPException(401)
+    try:
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as file:
+            info=os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode&0o077:
+                raise ValueError()
+            data=file.read(16385)
+        token=data.decode().strip()
+        if not token or len(data)>16384 or any(char.isspace() for char in token):
+            raise ValueError()
+        return token
+    except Exception:
+        raise HTTPException(401) from None
+
+
+def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MCPServer:
+    @asynccontextmanager
+    async def lifespan(server):
+        try:
+            if transport=='stdio' and queue is not None:
+                await queue.start()
+            yield {}
+        finally:
+            if transport=='stdio' and queue is not None:
+                await queue.stop()
+                store.close()
+
+    server = MCPServer('rpg-media', instructions='Générer uniquement quand le MJ a besoin d’un média. Gratuité et disponibilité non garanties ; coûts inconnus refusés. Les fournisseurs fake produisent des fixtures, pas une narration.',lifespan=lifespan,middleware=[normalize_tool_errors])
+
+    def http_request(ctx):
+        try:
+            return ctx.request_context.request
+        except (ValueError,LookupError):
+            return None
+
+    def principal(ctx,scope):
+        try:
+            if transport=='stdio':
+                token=private_token(os.environ.get('RPG_TOKEN_FILE'))
+            else:
+                request=http_request(ctx)
+                if request is None:
+                    raise HTTPException(401)
+                scheme,_,token=request.headers.get('Authorization','').partition(' ')
+                if scheme.lower()!='bearer' or not token:
+                    raise HTTPException(401)
+            value=identity.verify(token)
+        except Exception:
+            raise HTTPException(401) from None
+        try:
+            require_scope(value,scope)
+        except PermissionError:
+            raise HTTPException(403) from None
+        return value
+
+    async def invoke(ctx,tool,operation):
+        request=http_request(ctx)
+        request_id=getattr(request.state,'request_id',None) if request is not None else None
+        if request_id is None:
+            request_id=str(uuid4())
+        started=perf_counter()
+        code='ok'
+        try:
+            result=await operation()
+            return CallToolResult(content=[TextContent(text=json.dumps(result,ensure_ascii=False))],structuredContent=result,isError=False)
+        except Exception as exc:
+            details=[]
+            if isinstance(exc,HTTPException):
+                code={401:'unauthorized',403:'forbidden',404:'not_found'}.get(exc.status_code,'validation_error')
+            elif isinstance(exc,(JobError,ProviderError)):
+                reason=exc.code
+                code=('forbidden' if reason=='forbidden' else 'service_unavailable' if reason in ('hub_unavailable','provider_unavailable')
+                      else 'rate_limited' if reason in ('budget_exceeded','user_quota_exceeded','campaign_quota_exceeded') else 'validation_error')
+                details=[{'code':reason}]
+            else:
+                code='validation_error' if isinstance(exc,(ValidationError,ValueError)) else 'internal_error'
+            payload={'error':{'code':code,'message':'Request failed','details':details},'request_id':request_id}
+            return CallToolResult(content=[TextContent(text=json.dumps(payload))],structuredContent=payload,isError=True)
+        finally:
+            LOGGER.info('MCP invocation completed',extra={'event':'mcp_tool','request_id':request_id,'tool':tool,
+                        'status':code,'duration_ms':round((perf_counter()-started)*1000,3)})
+
+    @server.tool(description='Vérifier le service et sa version ; outil public, aucun média privé.')
+    async def service_info(ctx:Context) -> CallToolResult:
+        async def operation():
+            return {'service':'rpg-media','version':'0.1.0'}
+        return await invoke(ctx,'service_info',operation)
+
+    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
+    async def generate_image(body:ImageGeneration,ctx:Context) -> CallToolResult:
+        async def operation():
+            job=await queue.submit(body,principal(ctx,'media:generate'))
+            return job_view(job,queue)
+        return await invoke(ctx,'generate_image',operation)
+
+    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech. Segmentation et budget réservés avant appel ; coût inconnu refusé. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
+    async def generate_speech(body:SpeechGeneration,ctx:Context) -> CallToolResult:
+        async def operation():
+            job=await queue.submit(body,principal(ctx,'media:generate'))
+            return job_view(job,queue)
+        return await invoke(ctx,'generate_speech',operation)
+
+    @server.tool(description='Lire un job par UUID, attendre au plus 30 secondes. Propriétaire ou MJ seulement ; audio complet en segments ordonnés, jamais publication partielle.')
+    async def get_job(ident:UUID,ctx:Context,wait_seconds:Annotated[int,Field(ge=0,le=30)]=0) -> CallToolResult:
+        async def operation():
+            job=await queue.wait(str(ident),principal(ctx,'media:read'),wait_seconds)
+            if job is None:
+                raise HTTPException(404)
+            return job_view(job,queue)
+        return await invoke(ctx,'get_job',operation)
+
+    @server.tool(description='Lire les métadonnées et URL privée d’un asset par UUID ; mêmes droits/provenance que REST. Aucun prompt secret ou contenu base64. Le fichier exige son propre Bearer.')
+    async def get_asset(ident:UUID,ctx:Context,lang:Literal['en','fr']='en') -> CallToolResult:
+        async def operation():
+            asset=store.get(str(ident),principal(ctx,'media:read'))
+            if asset is None:
+                raise HTTPException(404)
+            return asset_view(asset,lang)
+        return await invoke(ctx,'get_asset',operation)
+
+    @server.tool(description='Choisir un style et un format d’image avant génération, par univers/type, FR/EN. Catalogue identique à REST ; noms, versions et dimensions, sans template secret. Le style ne garantit ni disponibilité ni coût.')
+    async def list_styles(ctx:Context,universe_ref:Annotated[str|None,Field(max_length=300)]=None,
+                          type:Literal['portrait','scene','battlemap','cover']|None=None,lang:Literal['en','fr']='en',
+                          limit:Annotated[int,Field(ge=1,le=200)]=50,offset:Annotated[int,Field(ge=0)]=0) -> CallToolResult:
+        async def operation():
+            principal(ctx,'media:read')
+            return styles_view(queue,universe_ref,type,lang,limit,offset)
+        return await invoke(ctx,'list_styles',operation)
 
     return server
