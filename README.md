@@ -1,6 +1,8 @@
 # rpg-media
 
-Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`). Spec : `docs/spec-v1.md` (à écrire, tâche 01).
+Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`).
+Spec proposée : [docs/spec-v1.md](docs/spec-v1.md), tâche 01 ; validation des
+conventions communes et du contrat d'identité requise avant implémentation.
 
 ## Installation
 
