@@ -222,7 +222,9 @@ class OpenRouterImageProvider(RemoteImageProvider):
             if "image" not in modalities:
                 raise ProviderError("unsupported_model")
             pricing = model["pricing"]
-            if not pricing or any(Decimal(str(value)) != 0 for value in pricing.values()):
+            required_prices = {"prompt", "completion", "request", "image"}
+            if (not isinstance(pricing, dict) or not required_prices.issubset(pricing)
+                    or any(Decimal(str(value)) != 0 for value in pricing.values())):
                 raise ProviderError("cost_not_free")
             body = {"model":self.model,"messages":[{"role":"user","content":request.prompt}],
                     "modalities":["image"] if "text" not in modalities else ["image","text"],
@@ -231,7 +233,10 @@ class OpenRouterImageProvider(RemoteImageProvider):
             result = await self.json_request("POST","https://openrouter.ai/api/v1/chat/completions",
                                              headers={"Authorization":"Bearer "+self.api_key},body=body)
             value = result["choices"][0]["message"]["images"][0]["image_url"]["url"]
-            cost = Decimal(str(result.get("usage",{}).get("cost",0)))
+            usage = result.get("usage")
+            if not isinstance(usage, dict) or usage.get("cost") is None:
+                raise ProviderError("cost_unknown")
+            cost = Decimal(str(usage["cost"]))
             if cost != 0:
                 raise ProviderError("cost_not_free")
             return ImageResult(finish_image(await self.image_reference(value),request),"image/png",self.name,self.model,cost)

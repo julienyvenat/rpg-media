@@ -70,7 +70,7 @@ def test_openrouter_modalities_and_free_routing(modalities,expected):
         sent.append(req)
         if req.method=="GET":
             return httpx.Response(200,json={"data":[{"id":"test/image:free","architecture":{"output_modalities":modalities},
-                                                    "pricing":{"prompt":"0","completion":"0","image":"0"}}]})
+                                                    "pricing":{"prompt":"0","completion":"0","request":"0","image":"0"}}]})
         return httpx.Response(200,json={"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,"+encoded}}]}}],"usage":{"cost":0}})
     provider=OpenRouterImageProvider(model="test/image:free",api_key="SUPER_SECRET",transport=httpx.MockTransport(handle))
     result=asyncio.run(provider.generate(request()))
@@ -90,6 +90,30 @@ def test_openrouter_paid_model_refused_before_generation():
     with pytest.raises(ProviderError,match="cost_not_free"):
         asyncio.run(provider.generate(request()))
     assert len(requests)==1 and requests[0].method=="GET"
+
+
+@pytest.mark.parametrize("pricing", [{}, {"prompt":"0"}, {"prompt":"0","completion":"0","image":"0"}])
+def test_openrouter_unknown_prices_refused_before_generation(pricing):
+    calls=[]
+    def handle(req):
+        calls.append(req)
+        return httpx.Response(200,json={"data":[{"id":"test/image","architecture":{"output_modalities":["image"]},"pricing":pricing}]})
+    provider=OpenRouterImageProvider(model="test/image",api_key="key",transport=httpx.MockTransport(handle))
+    with pytest.raises(ProviderError,match="cost_not_free"):
+        asyncio.run(provider.generate(request()))
+    assert [req.method for req in calls]==["GET"]
+
+
+@pytest.mark.parametrize("usage", [None, {}, {"cost":None}])
+def test_openrouter_unknown_actual_cost_never_becomes_zero(usage):
+    def handle(req):
+        if req.method=="GET":
+            return httpx.Response(200,json={"data":[{"id":"test/image","architecture":{"output_modalities":["image"]},
+                "pricing":{key:"0" for key in ("prompt","completion","request","image")}}]})
+        return httpx.Response(200,json={"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,"+base64.b64encode(png(64)).decode()}}]}}],"usage":usage})
+    provider=OpenRouterImageProvider(model="test/image",api_key="key",transport=httpx.MockTransport(handle))
+    with pytest.raises(ProviderError,match="cost_unknown"):
+        asyncio.run(provider.generate(request()))
 
 
 def test_openai_and_gemini_requests_and_binary_results():
