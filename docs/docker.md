@@ -12,13 +12,16 @@ Clés facultatives via environnement, sans modèle image distant implicite ;
 borne inconnue refusée même avec une clé. JWT clients gardent issuer hub.
 
 Copier .env.example vers .env local et adapter MEDIA_UID/MEDIA_GID au
-propriétaire du fichier machine privé. Source MEDIA_HUB_TOKEN_SOURCE doit
-être un fichier régulier mode 600 lisible par ce même UID (UID runtime fixé
-au build). Compose local monte les secrets fichier via bind : les UID/modes
-ne sont pas corrigés automatiquement. Source vide autorisée pour vérifier
-healthz : les générations resteront refusées, aucun faux jeton créé. Fournir
-un vrai jeton aud rpg-hub/scope hub:membership seulement lors de l'intégration
-hub ; rotation atomique du fichier gérée par l'opérateur/lanceur.
+propriétaire du répertoire machine privé. Créer MEDIA_HUB_TOKEN_DIRECTORY
+(mode 700), dédié uniquement à hub.token : fichier régulier mode 600,
+lisible par ce même UID (UID runtime fixé au build). Le répertoire est monté
+en lecture seule et doit exister avant le démarrage ; Compose ne le crée pas.
+Les UID/modes ne sont pas corrigés automatiquement. Un fichier hub.token
+vide permet de vérifier healthz : les générations restent refusées.
+Fournir un vrai jeton aud rpg-hub/scope hub:membership lors de l'intégration
+hub. L'opérateur renouvelle hub.token par remplacement atomique dans ce
+répertoire stable : chaque vérification relit le fichier. Ne pas remplacer
+le répertoire monté lui-même ; cela nécessiterait de recréer le conteneur.
 
 ```sh
 docker compose --env-file .env.example config --quiet

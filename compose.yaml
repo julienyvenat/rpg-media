@@ -18,8 +18,12 @@ services:
       - ALL
     volumes:
       - media_data:/var/media
-    secrets:
-      - hub_token
+      - type: bind
+        source: ${MEDIA_HUB_TOKEN_DIRECTORY:-./.local/hub-identity}
+        target: /run/hub-identity
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       MEDIA_DATA_DIR: /var/media
       MEDIA_DATABASE_URL: sqlite:////var/media/media.sqlite
@@ -27,7 +31,7 @@ services:
       MEDIA_JWT_ISSUER: ${MEDIA_JWT_ISSUER:-https://hub.jdr.yvenat.eu}
       MEDIA_JWKS_URL: ${MEDIA_JWKS_URL:-https://hub.jdr.yvenat.eu/.well-known/jwks.json}
       MEDIA_HUB_ORIGIN: ${MEDIA_HUB_ORIGIN:-https://hub.jdr.yvenat.eu}
-      MEDIA_HUB_TOKEN_FILE: /run/secrets/hub_token
+      MEDIA_HUB_TOKEN_FILE: /run/hub-identity/hub.token
       MEDIA_ALLOWED_HOSTS: ${MEDIA_HOST:-media.jdr.yvenat.eu},${MEDIA_HOST:-media.jdr.yvenat.eu}:*
       MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
       MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}
@@ -43,6 +47,3 @@ services:
       MEDIA_OPENAI_SPEECH_MODEL: ${MEDIA_OPENAI_SPEECH_MODEL:-tts-1}
 volumes:
   media_data:
-secrets:
-  hub_token:
-    file: ${MEDIA_HUB_TOKEN_SOURCE:-./.local/hub.token}
