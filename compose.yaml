@@ -1,0 +1,48 @@
+services:
+  media:
+    build:
+      context: .
+      args:
+        RPG_UID: ${MEDIA_UID:-10001}
+        RPG_GID: ${MEDIA_GID:-10001}
+    image: rpg-media:local
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:${MEDIA_PORT:-8001}:8000"
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - media_data:/var/media
+    secrets:
+      - hub_token
+    environment:
+      MEDIA_DATA_DIR: /var/media
+      MEDIA_DATABASE_URL: sqlite:////var/media/media.sqlite
+      MEDIA_DEVELOPMENT: "false"
+      MEDIA_JWT_ISSUER: ${MEDIA_JWT_ISSUER:-https://hub.jdr.yvenat.eu}
+      MEDIA_JWKS_URL: ${MEDIA_JWKS_URL:-https://hub.jdr.yvenat.eu/.well-known/jwks.json}
+      MEDIA_HUB_ORIGIN: ${MEDIA_HUB_ORIGIN:-https://hub.jdr.yvenat.eu}
+      MEDIA_HUB_TOKEN_FILE: /run/secrets/hub_token
+      MEDIA_ALLOWED_HOSTS: ${MEDIA_HOST:-media.jdr.yvenat.eu},${MEDIA_HOST:-media.jdr.yvenat.eu}:*
+      MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
+      MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}
+      MEDIA_USER_DAILY_QUOTA: ${MEDIA_USER_DAILY_QUOTA:-100}
+      MEDIA_CAMPAIGN_DAILY_QUOTA: ${MEDIA_CAMPAIGN_DAILY_QUOTA:-500}
+      MEDIA_MAX_ASSET_BYTES: ${MEDIA_MAX_ASSET_BYTES:-20971520}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MEDIA_OPENAI_IMAGE_MODEL: ${MEDIA_OPENAI_IMAGE_MODEL:-}
+      MEDIA_OPENROUTER_IMAGE_MODEL: ${MEDIA_OPENROUTER_IMAGE_MODEL:-}
+      MEDIA_GEMINI_IMAGE_MODEL: ${MEDIA_GEMINI_IMAGE_MODEL:-}
+      MEDIA_OPENAI_SPEECH_MODEL: ${MEDIA_OPENAI_SPEECH_MODEL:-tts-1}
+volumes:
+  media_data:
+secrets:
+  hub_token:
+    file: ${MEDIA_HUB_TOKEN_SOURCE:-./.local/hub.token}

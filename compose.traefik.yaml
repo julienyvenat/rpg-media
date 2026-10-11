@@ -1,0 +1,15 @@
+services:
+  media:
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-net-multimedia}
+      traefik.http.routers.rpg-media.rule: Host(`${MEDIA_HOST:-media.jdr.yvenat.eu}`)
+      traefik.http.routers.rpg-media.entrypoints: websecure
+      traefik.http.routers.rpg-media.tls: "true"
+      traefik.http.services.rpg-media.loadbalancer.server.port: "8000"
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-net-multimedia}

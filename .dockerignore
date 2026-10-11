@@ -1,0 +1,15 @@
+.git
+.ai
+.venv
+.local
+var
+.env
+.env.*
+AGENTS.md
+CLAUDE.md
+.aideignore
+.claudeignore
+__pycache__
+.pytest_cache
+*.egg-info
+tests
