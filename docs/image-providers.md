@@ -1,0 +1,50 @@
+# Fournisseurs image
+
+`ImageProvider` expose modèle, version de configuration, formats, estimation
+et génération asynchrone. `FakeImageProvider` renvoie un PNG déterministe sans
+réseau ni coût. Les adaptateurs OpenRouter, OpenAI et Gemini ne sont appelés
+par aucun endpoint à cette étape ; la tâche jobs ajoutera réservation de
+budget et contrôle d'appartenance avant chaque génération.
+
+OpenRouter reprend le contrat AIGM `chat/completions` : catalogue de modèles
+image, `modalities=["image"]` pour image seule, et `["image","text"]` sinon.
+Le routage exige des prix nuls pour prompt, réponse, requête et image ; aucun
+fallback payant. Un modèle absent, un tarif inconnu ou non nul est refusé.
+Le modèle est fourni par configuration, sans modèle gratuit inventé.
+Voir [Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
+et [routage et plafonds de prix](https://openrouter.ai/docs/guides/routing/provider-selection).
+
+OpenAI utilise `images/generations` avec modèle explicite et octets base64.
+Formats déclarés : 1024×1024, 1536×1024 et 1024×1536 ; modèles compatibles
+GPT Image uniquement, pas de remplacement silencieux par un ancien modèle.
+Voir [API images](https://developers.openai.com/api/reference/resources/images/methods/generate).
+Gemini utilise `generateContent`, résultat `inlineData`, clé en header ; le
+format carré 1024×1024 est déclaré en v1. Les modèles produisant d'autres
+dimensions nécessitent une capacité explicite ultérieure.
+Voir [génération Gemini](https://ai.google.dev/gemini-api/docs/generate-content/image-generation).
+
+Les adaptateurs payants n'inventent aucun coût : estimation et coût réel
+inconnus restent `None`. Le worker doit les refuser sous budget nul et refuser
+toute génération sans réservation sûre. Un timeout ou une erreur après envoi
+n'entraîne aucun retry automatique facturable. Tests exclusivement simulés,
+aucune clé réelle ni appel fournisseur dans la suite.
+
+Les styles immuables ont identifiant, version, nom FR/EN, template et portée
+univers. Les presets fantasy, ink et tactical sont disponibles ; un style
+d'univers ne sort pas de sa portée. Seul `{prompt}` est autorisé dans le
+template, sans accès aux attributs Python. La version et le prompt effectif
+entrent dans l'empreinte des jobs.
+
+La grille d'une battlemap carrée est dessinée localement, origine top-left,
+après validation de la taille : lignes tous les `cell_size_px`, dimensions
+exactes `columns×cell_size_px` et `rows×cell_size_px`. Formats inattendus et
+données corrompues échouent sans resize implicite.
+
+Les téléchargements d'URL de fournisseur sont interdits par défaut. Leur
+activation nécessite une liste de noms d'hôtes explicitement approuvés :
+HTTPS port 443, aucune redirection, aucune authentification du fournisseur
+transmise au téléchargement. Les adresses DNS privées sont rejetées et l'IP
+publique vérifiée est fixée pour la connexion en conservant Host et SNI.
+Les tailles, délais et types sont bornés ; seuls PNG/JPEG deviennent des PNG
+validés localement. Les exceptions publiques sont des codes génériques,
+jamais le corps du fournisseur ou la clé.
