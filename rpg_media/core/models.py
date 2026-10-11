@@ -26,3 +26,23 @@ class Asset(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
     revealed: bool = False
+
+
+class Job(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: "job/" + str(uuid4()), primary_key=True)
+    status: str = Field(default="queued", index=True)
+    request_fingerprint: str = Field(index=True)
+    owner_sub: str = Field(index=True)
+    campaign_ref: str | None = Field(default=None, index=True)
+    request: dict = Field(sa_column=Column(JSON))
+    asset_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    error_code: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class BudgetReservation(SQLModel, table=True):
+    job_id: str = Field(primary_key=True, foreign_key="job.id")
+    estimated_eur_micros: int
+    actual_eur_micros: int | None = None
+    status: str = "reserved"

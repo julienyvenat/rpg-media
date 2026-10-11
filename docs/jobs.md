@@ -1,0 +1,54 @@
+# Jobs, cache et budget
+
+`core.jobs.JobQueue` fournit `submit`, `get`, `wait` (0–30 secondes),
+`start` et `stop`. Les façades REST/MCP intégreront ce service dans leurs
+propres tâches. Aucun appel réel n'est exécuté par les tests.
+
+Les jobs et réservations sont durables dans SQLite. Une transaction
+`BEGIN IMMEDIATE` protège déduplication, quotas glissants sur 24 heures
+et réservation. L'index unique couvre les empreintes non échouées : un
+cache hit renvoie le même job et les mêmes assets sans nouvelle réservation
+ni consommation de quota. Un échec nécessite une nouvelle soumission explicite.
+
+L'empreinte SHA-256 inclut le propriétaire, la campagne, la provenance
+complète, le prompt original et effectif, l'univers, le style et sa version,
+la langue, les dimensions, la grille, le fournisseur, son modèle et sa
+version de configuration. Une modification de template ou de paramètres
+fournisseur exige de changer sa version. Aucun JWT ni clé n'est persisté.
+Le contenu `Job.request` reste interne : les façades doivent sérialiser les
+champs publics explicitement et cacher le contexte d'autorisation.
+
+L'appartenance actuelle auprès du hub est vérifiée à la soumission, y
+compris avant un cache hit, puis avant l'appel du worker. La dépendance
+`membership` doit renvoyer le rôle courant ; rôle changé, exclusion et
+indisponibilité échouent fermement. Une génération sans campagne nécessite
+un compte utilisateur encore actif. Les services nécessitent une campagne
+et le rôle MJ. La dépendance par défaut refuse tout appel : le client hub
+sera branché avec le contrat hub lors de l'intégration REST. Les tests
+injectent uniquement une simulation de ce contrôle.
+
+Le plafond global, cumulatif pour cette base, vaut **0 EUR** par défaut.
+`Limits.from_env` lit `MEDIA_BUDGET_EUR`, `MEDIA_USER_DAILY_QUOTA` (100),
+`MEDIA_CAMPAIGN_DAILY_QUOTA` (500) et `MEDIA_USD_TO_EUR` (absent par défaut).
+Les montants sont comptés en micro-euros entiers, arrondis vers le haut.
+Une estimation seule ne suffit pas : `cost_upper_bound` doit garantir une
+borne avant facturation. Fake garantit zéro ; OpenRouter impose à chaque
+appel un catalogue explicitement gratuit et quatre plafonds nuls. OpenAI
+et Gemini ne déclarent aucune borne garantie et restent refusés par le
+worker, même sous plafond positif. Leur activation payante exige une borne
+réelle imposée par l'adaptateur. Toute conversion USD non nulle nécessite
+un taux EUR explicitement configuré ; aucun taux n'est supposé.
+
+Le coût connu réconcilie la réservation. Avant tout appel, un refus libère
+la réservation ; après un envoi, un timeout, un coût inconnu ou un résultat
+ambigu la conserve. Un coût supérieur à la borne échoue avec
+`provider_contract_violation`, sans publication de l'asset. Les réservations
+ambiguës nécessitent une réconciliation après vérification de la facture,
+à traiter par une future opération administrative explicite.
+
+Un verrou de fichier exclusif autorise un seul worker pour ce répertoire.
+Au démarrage, les jobs `running` deviennent `failed/worker_interrupted` ;
+leurs réservations sont conservées et ils ne sont jamais rejoués. Les jobs
+`queued` reprennent normalement. Le worker appelle le fournisseur hors
+transaction SQL ; une attente HTTP n'immobilise pas la boucle asyncio.
+Les quotas comptent les tentatives acceptées, y compris celles échouées.

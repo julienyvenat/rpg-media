@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_CEILING
+import fcntl
+import hashlib
+import json
+import os
+from typing import Awaitable, Callable
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, text
+from sqlmodel import Session, SQLModel, select
+
+from rpg_media.providers.images import ImageProvider, ImageRequest, ProviderError
+from .models import BudgetReservation, Job
+from .storage import AssetStore
+from .styles import StyleCatalog
+
+
+class JobError(ValueError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+class Generation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image: ImageRequest
+    provider: str = Field(min_length=1, max_length=100)
+    campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
+    universe_ref: str | None = Field(default=None, max_length=300)
+    style_id: str | None = Field(default=None, max_length=200)
+    provenance: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def bounded_provenance(self):
+        encoded = json.dumps(self.provenance, allow_nan=False)
+        if len(encoded.encode()) > 16384:
+            raise ValueError("Provenance too large")
+        allowed = {"source_ref", "edition_id", "license", "attribution", "modification_notice"}
+        if set(self.provenance) - allowed:
+            raise ValueError("Invalid provenance")
+        for key in ("source_ref", "edition_id", "license"):
+            if key in self.provenance and not isinstance(self.provenance[key], str):
+                raise ValueError("Invalid provenance")
+        for key in ("attribution", "modification_notice"):
+            if key in self.provenance:
+                value = self.provenance[key]
+                if not isinstance(value, dict) or set(value) != {"en", "fr"} or any(v is not None and not isinstance(v,str) for v in value.values()):
+                    raise ValueError("Invalid attribution")
+        if self.provenance.get("source_ref", "").startswith("rules:") and not self.provenance.get("edition_id"):
+            raise ValueError("Rules provenance requires edition")
+        return self
+
+
+@dataclass(frozen=True)
+class Limits:
+    global_eur: Decimal = Decimal("0")
+    user_per_day: int = 100
+    campaign_per_day: int = 500
+    # Explicit deployment configuration; never guessed from online exchange rates.
+    usd_to_eur: Decimal | None = None
+
+    @classmethod
+    def from_env(cls):
+        rate = os.environ.get("MEDIA_USD_TO_EUR")
+        return cls(Decimal(os.environ.get("MEDIA_BUDGET_EUR", "0")),
+                   int(os.environ.get("MEDIA_USER_DAILY_QUOTA", "100")),
+                   int(os.environ.get("MEDIA_CAMPAIGN_DAILY_QUOTA", "500")),
+                   Decimal(rate) if rate else None)
+
+    def __post_init__(self):
+        if (not self.global_eur.is_finite() or self.global_eur < 0 or self.global_eur > Decimal("1000000000")
+                or self.user_per_day < 1 or self.campaign_per_day < 1
+                or (self.usd_to_eur is not None and (not self.usd_to_eur.is_finite() or self.usd_to_eur <= 0))):
+            raise ValueError("Invalid budget limits")
+
+    def euros(self, amount: Decimal | None, currency: str) -> int:
+        if amount is None or not amount.is_finite() or amount < 0:
+            raise JobError("cost_unknown")
+        if currency not in ("EUR", "USD"):
+            raise JobError("currency_unknown")
+        if currency == "USD" and amount:
+            if self.usd_to_eur is None:
+                raise JobError("conversion_unknown")
+            amount *= self.usd_to_eur
+        if amount > Decimal("1000000000"):
+            raise JobError("budget_exceeded")
+        return int((amount*1_000_000).to_integral_value(rounding=ROUND_CEILING))
+
+
+# Return the current campaign role, or 'active' for an unscoped human account.
+Membership = Callable[[dict, str | None], Awaitable[str | None]]
+
+
+async def unavailable_membership(principal, campaign):
+    raise JobError("hub_unavailable")
+
+
+class JobQueue:
+    def __init__(self, store: AssetStore, providers: dict[str, ImageProvider], *,
+                 membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None):
+        self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
+        self.styles = styles or StyleCatalog()
+        self.task = None
+        self.lock_file = None
+        SQLModel.metadata.create_all(store.engine)
+        with store.engine.begin() as connection:
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS active_job_fingerprint ON job(request_fingerprint) WHERE status != 'failed'"))
+
+    async def authorize(self, principal, campaign, *, submitting=False):
+        if submitting and "media:generate" not in principal.get("scope", []):
+            raise JobError("forbidden")
+        expected = principal.get("campaigns", {}).get(campaign) if campaign else "active"
+        if (campaign and expected not in ("gm", "player")) or (principal.get("token_use") == "service" and (not campaign or expected != "gm")):
+            raise JobError("forbidden")
+        try:
+            current = await self.membership(principal, campaign)
+        except JobError:
+            raise
+        except Exception:
+            raise JobError("hub_unavailable") from None
+        if current != expected:
+            raise JobError("forbidden")
+
+    def prepared(self, generation: Generation, principal):
+        provider = self.providers.get(generation.provider)
+        if provider is None:
+            raise JobError("provider_unavailable")
+        image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
+        image = ImageRequest.model_validate(image.model_dump())
+        provider.validate_format(image)
+        payload = {
+            "schema": 1, "image": image.model_dump(mode="json"), "input_prompt": generation.image.prompt,
+            "universe_ref": generation.universe_ref, "campaign_ref": generation.campaign_ref,
+            "style": {"id":style.id,"version":style.version} if style else None,
+            "provider": generation.provider, "provider_name": provider.name, "model": provider.model,
+            "provider_version": provider.config_version, "provenance": generation.provenance,
+            "owner_sub": principal["sub"],
+        }
+        fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
+        return provider, image, payload, fingerprint
+
+    async def submit(self, generation: Generation, principal: dict) -> Job:
+        await self.authorize(principal, generation.campaign_ref, submitting=True)
+        provider, image, payload, fingerprint = self.prepared(generation, principal)
+        # Persist only authorization context, never JWTs or provider credentials.
+        identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
+        payload["identity"] = identity
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
+            if existing:
+                return existing
+            reserve = self.limits.euros(provider.cost_upper_bound(image), "USD")
+            since = datetime.now(timezone.utc)-timedelta(days=1)
+            user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==principal["sub"], Job.created_at>=since)).one()
+            if user_count >= self.limits.user_per_day:
+                raise JobError("user_quota_exceeded")
+            if generation.campaign_ref:
+                count = session.exec(select(func.count()).select_from(Job).where(Job.campaign_ref==generation.campaign_ref, Job.created_at>=since)).one()
+                if count >= self.limits.campaign_per_day:
+                    raise JobError("campaign_quota_exceeded")
+            reservations = session.exec(select(BudgetReservation)).all()
+            committed = sum(r.actual_eur_micros if r.status=="settled" else r.estimated_eur_micros for r in reservations)
+            if committed+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
+                raise JobError("budget_exceeded")
+            job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint, request=payload)
+            session.add(job)
+            session.flush()
+            session.add(BudgetReservation(job_id=job.id, estimated_eur_micros=reserve))
+            session.commit()
+            session.refresh(job)
+            return job
+
+    def get(self, ident: str, principal: dict) -> Job | None:
+        if "media:read" not in principal.get("scope", []):
+            raise JobError("forbidden")
+        try:
+            if str(UUID(ident)) != ident:
+                return None
+        except ValueError:
+            return None
+        with Session(self.store.engine) as session:
+            job = session.get(Job, "job/"+ident)
+        if job is None:
+            return None
+        role = principal.get("campaigns", {}).get(job.campaign_ref)
+        owner = principal["token_use"] != "service" and principal["sub"]==job.owner_sub and (not job.campaign_ref or role in ("player","gm"))
+        return job if owner or role=="gm" else None
+
+    async def wait(self, ident, principal, seconds=0):
+        if type(seconds) is not int or not 0 <= seconds <= 30:
+            raise JobError("invalid_wait")
+        deadline = asyncio.get_running_loop().time()+seconds
+        while True:
+            job = await asyncio.to_thread(self.get, ident, principal)
+            remaining = deadline-asyncio.get_running_loop().time()
+            if job is None or job.status in ("done","failed") or remaining <= 0:
+                return job
+            await asyncio.sleep(min(0.1, remaining))
+
+    def claim(self):
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            job = session.exec(select(Job).where(Job.status=="queued").order_by(Job.created_at, Job.id)).first()
+            if job is None:
+                return None
+            job.status="running"
+            job.updated_at=datetime.now(timezone.utc)
+            session.add(job)
+            session.commit()
+            session.refresh(job)
+            return job
+
+    def finish(self, ident, *, asset=None, error=None, actual=None, release=False):
+        with Session(self.store.engine) as session:
+            job=session.get(Job,ident)
+            reservation=session.get(BudgetReservation,ident)
+            job.status="done" if asset else "failed"
+            job.asset_ids=[asset.id] if asset else []
+            job.error_code=error
+            job.updated_at=datetime.now(timezone.utc)
+            if actual is not None:
+                reservation.actual_eur_micros=actual
+                reservation.status="settled"
+            elif release:
+                reservation.actual_eur_micros=0
+                reservation.status="settled"
+            session.add(job)
+            session.add(reservation)
+            session.commit()
+
+    async def run_one(self):
+        job=await asyncio.to_thread(self.claim)
+        if job is None:
+            return False
+        sent=False
+        try:
+            payload=job.request
+            await self.authorize(payload["identity"], job.campaign_ref)
+            provider=self.providers.get(payload["provider"])
+            if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
+                raise JobError("provider_configuration_changed")
+            image=ImageRequest.model_validate(payload["image"])
+            current_bound=self.limits.euros(provider.cost_upper_bound(image),"USD")
+            with Session(self.store.engine) as session:
+                reserved=session.get(BudgetReservation,job.id).estimated_eur_micros
+            if current_bound > reserved:
+                raise JobError("budget_exceeded")
+            sent=True
+            result=await provider.generate(image)
+            actual=self.limits.euros(result.cost_amount,result.cost_currency)
+            if actual > reserved or result.provider!=provider.name or result.model!=provider.model:
+                raise JobError("provider_contract_violation")
+            asset=await asyncio.to_thread(self.store.create, result.content,
+                type=image.type, mime=result.mime, request_fingerprint=job.request_fingerprint,
+                owner_sub=job.owner_sub, campaign_ref=job.campaign_ref, universe_ref=payload["universe_ref"],
+                prompt=image.prompt, provider=result.provider, model=result.model, lang=image.lang,
+                cost_amount=result.cost_amount, cost_currency=result.cost_currency, provenance=payload["provenance"])
+            await asyncio.to_thread(self.finish,job.id,asset=asset,actual=actual)
+        except asyncio.CancelledError:
+            # No automatic replay of an interrupted, possibly billable call.
+            await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent)
+            raise
+        except (JobError,ProviderError) as exc:
+            await asyncio.to_thread(self.finish,job.id,error=exc.code,release=not sent)
+        except Exception:
+            await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent)
+        return True
+
+    def recover(self):
+        with Session(self.store.engine) as session:
+            for job in session.exec(select(Job).where(Job.status=="running")).all():
+                job.status="failed"
+                job.error_code="worker_interrupted"
+                job.updated_at=datetime.now(timezone.utc)
+                session.add(job)
+            session.commit()
+
+    async def start(self):
+        if self.task is not None:
+            return
+        path=self.store.settings.data_dir/"worker.lock"
+        descriptor=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+        lock=os.fdopen(descriptor,"w")
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            await asyncio.to_thread(self.recover)
+        except asyncio.CancelledError:
+            lock.close()
+            raise
+        except Exception:
+            lock.close()
+            raise JobError("worker_already_running") from None
+        self.lock_file=lock
+        async def loop():
+            while True:
+                if not await self.run_one():
+                    await asyncio.sleep(0.1)
+        self.task=asyncio.create_task(loop())
+
+    async def stop(self):
+        if self.task is not None:
+            self.task.cancel()
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                pass
+            finally:
+                self.task=None
+                self.lock_file.close()
+                self.lock_file=None

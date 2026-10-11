@@ -74,6 +74,10 @@ class ImageProvider(ABC):
     def estimate(self, request: ImageRequest) -> Decimal | None:
         return self.estimated_cost
 
+    def cost_upper_bound(self, request: ImageRequest) -> Decimal | None:
+        # An estimate is insufficient to authorize a billable request.
+        return None
+
     def validate_format(self, request):
         if self.supported_sizes is not None and (request.width,request.height) not in self.supported_sizes:
             raise ProviderError("unsupported_format")
@@ -117,6 +121,9 @@ class FakeImageProvider(ImageProvider):
     model = "deterministic-v1"
     estimated_cost = Decimal("0")
     supported_sizes = None
+
+    def cost_upper_bound(self, request):
+        return Decimal("0")
 
     async def generate(self, request):
         digest = hashlib.sha256(request.model_dump_json().encode()).digest()
@@ -209,6 +216,10 @@ class OpenRouterImageProvider(RemoteImageProvider):
     name = "openrouter"
     estimated_cost = Decimal("0")
     supported_sizes = None
+
+    def cost_upper_bound(self, request):
+        # generate rechecks the catalogue and forces all four prices to zero.
+        return Decimal("0")
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
