@@ -45,14 +45,14 @@ class Generation(BaseModel):
         if set(self.provenance) - allowed:
             raise ValueError("Invalid provenance")
         for key in ("source_ref", "edition_id", "license"):
-            if key in self.provenance and not isinstance(self.provenance[key], str):
+            if key in self.provenance and self.provenance[key] is not None and not isinstance(self.provenance[key], str):
                 raise ValueError("Invalid provenance")
         for key in ("attribution", "modification_notice"):
             if key in self.provenance:
                 value = self.provenance[key]
                 if not isinstance(value, dict) or set(value) != {"en", "fr"} or any(v is not None and not isinstance(v,str) for v in value.values()):
                     raise ValueError("Invalid attribution")
-        if self.provenance.get("source_ref", "").startswith("rules:") and not self.provenance.get("edition_id"):
+        if (self.provenance.get("source_ref") or "").startswith("rules:") and not self.provenance.get("edition_id"):
             raise ValueError("Rules provenance requires edition")
         return self
 
@@ -240,6 +240,7 @@ class JobQueue:
         if job is None:
             return False
         sent=False
+        actual=None
         try:
             payload=job.request
             await self.authorize(payload["identity"], job.campaign_ref)
@@ -250,6 +251,10 @@ class JobQueue:
             current_bound=self.limits.euros(provider.cost_upper_bound(image),"USD")
             with Session(self.store.engine) as session:
                 reserved=session.get(BudgetReservation,job.id).estimated_eur_micros
+                reservations=session.exec(select(BudgetReservation)).all()
+                committed=sum(r.actual_eur_micros if r.status=="settled" else r.estimated_eur_micros for r in reservations)
+            if committed > self.limits.euros(self.limits.global_eur,"EUR"):
+                raise JobError("budget_exceeded")
             if current_bound > reserved:
                 raise JobError("budget_exceeded")
             sent=True
@@ -265,12 +270,12 @@ class JobQueue:
             await asyncio.to_thread(self.finish,job.id,asset=asset,actual=actual)
         except asyncio.CancelledError:
             # No automatic replay of an interrupted, possibly billable call.
-            await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent)
+            await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual)
             raise
         except (JobError,ProviderError) as exc:
-            await asyncio.to_thread(self.finish,job.id,error=exc.code,release=not sent)
+            await asyncio.to_thread(self.finish,job.id,error=exc.code,release=not sent,actual=actual)
         except Exception:
-            await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent)
+            await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual)
         return True
 
     def recover(self):

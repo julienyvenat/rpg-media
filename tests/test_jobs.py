@@ -67,6 +67,17 @@ def test_durable_job_cache_provenance_and_owner_campaign_isolation(queue):
     assert queue.get(first.id.removeprefix("job/"),principal("user/bob")) is not None
 
 
+def test_unknown_provenance_values_are_preserved_and_cached(queue):
+    provenance={"source_ref":None,"edition_id":None,"license":None,
+                "attribution":{"en":None,"fr":None}}
+    req=generation(provenance=provenance)
+    first=run(queue.submit(req,principal()))
+    run(queue.run_one())
+    cached=run(queue.submit(req,principal()))
+    asset=queue.store.get(cached.asset_ids[0].removeprefix("asset/"),principal())
+    assert first.id==cached.id and asset.provenance==provenance
+
+
 def test_generation_membership_checks_cache_and_worker(queue):
     first=run(queue.submit(generation(),principal()))
     run(queue.run_one())
@@ -178,6 +189,29 @@ def test_failed_call_keeps_reservation_and_retry_is_explicit(queue):
     queue.limits=Limits(global_eur=Decimal("2"),usd_to_eur=Decimal("1"))
     retry=run(queue.submit(generation(),principal()))
     assert retry.id!=first.id
+
+
+def test_known_cost_overrun_is_accounted_even_when_asset_rejected(queue):
+    calls=[]
+    class Overspent(BoundedProvider):
+        async def generate(self, request):
+            calls.append(request.prompt)
+            return replace(await super().generate(request),cost_amount=Decimal("1.5"))
+    queue.providers={"fake":Overspent()}
+    queue.limits=Limits(global_eur=Decimal("2"),usd_to_eur=Decimal("1"))
+    first=run(queue.submit(generation(),principal()))
+    second=run(queue.submit(generation("Already queued"),principal()))
+    run(queue.run_one())
+    failed=queue.get(first.id.removeprefix("job/"),principal())
+    assert failed.status=="failed" and failed.error_code=="provider_contract_violation" and not failed.asset_ids
+    with Session(queue.store.engine) as session:
+        reservation=session.get(BudgetReservation,first.id)
+        assert reservation.status=="settled" and reservation.actual_eur_micros==1500000
+    with pytest.raises(JobError,match="budget_exceeded"):
+        run(queue.submit(generation("Second"),principal()))
+    run(queue.run_one())
+    assert queue.get(second.id.removeprefix("job/"),principal()).error_code=="budget_exceeded"
+    assert calls==["Dragon"]
 
 
 def test_restart_running_job_fails_without_provider_replay(queue):
