@@ -1,8 +1,17 @@
 # rpg-media
 
 Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`).
-Spec proposée : [docs/spec-v1.md](docs/spec-v1.md), tâche 01 ; validation des
-conventions communes et du contrat d'identité requise avant implémentation.
+Spec validée : [v1](docs/spec-v1.md). Les assets utilisent un fichier de contenu
+adressé par SHA-256 et des métadonnées SQLite. `MEDIA_DATA_DIR` et
+`MEDIA_DATABASE_URL` définissent leur emplacement ; `var/` reste hors Git.
+Une écriture binaire atomique précède l'insertion des métadonnées.
+
+`GET /api/v1/assets/{uuid}` et `/api/v1/assets/{uuid}/file` exigent un JWT
+destiné à `rpg-media` avec scope `media:read`. Les fichiers utilisent ETag,
+cache privé et 304 après autorisation. L'anonyme et les autres campagnes
+ne voient aucun asset privé. Clé publique JWKS et issuer sont configurés,
+jamais dérivés du jeton ; l'émetteur dev exige `MEDIA_DEVELOPMENT=true`.
+La création reste interne au stockage jusqu'aux tâches génération/API.
 
 ## Installation
 

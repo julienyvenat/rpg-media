@@ -1,0 +1,28 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+from sqlalchemy import Column, JSON
+from sqlmodel import Field, SQLModel
+
+
+class Asset(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: "asset/" + str(uuid4()), primary_key=True)
+    type: str
+    mime: str
+    size_bytes: int
+    content_sha256: str = Field(index=True)
+    request_fingerprint: str = Field(index=True)
+    universe_ref: str | None = None
+    campaign_ref: str | None = Field(default=None, index=True)
+    owner_sub: str = Field(index=True)
+    title: dict = Field(default_factory=lambda: {"en":None, "fr":None}, sa_column=Column(JSON))
+    prompt: str = ""
+    provider: str
+    model: str = ""
+    lang: str = "en"
+    cost_amount: Decimal = Field(default=Decimal("0"), max_digits=18, decimal_places=6)
+    cost_currency: str = "EUR"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    revealed: bool = False
