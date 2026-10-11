@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rpg-media"
+version = "0.1.0"
+description = "Service rpg-media de la plateforme JDR (API REST, MCP)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "sqlmodel>=0.0.16",
+    "mcp>=2,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+rpg-media = "rpg_media.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rpg_media*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
