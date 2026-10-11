@@ -1,6 +1,8 @@
 import asyncio
 from dataclasses import replace
 import json
+import os
+import time
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -70,6 +72,9 @@ def test_speech_and_dedicated_route_schema(rest):
     asyncio.run(client.app.state.queue.run_one())
     job=client.get(response.headers['location'],headers=headers(key)).json()
     assert job['status']=='done' and len(job['asset_ids'])>1
+    assert ''.join(segment['text'] for segment in job['segments'])==body['speech']['text']
+    assert [segment['asset_id'] for segment in job['segments']]==job['asset_ids']
+    assert job['cost_estimate']=={'amount':'0','currency':'EUR'}
     assert client.post('/api/v1/images',json=body,headers=auth).status_code==422
     assert client.post('/api/v1/speech',json=image_request(),headers=auth).status_code==422
 
@@ -131,6 +136,30 @@ def test_hub_check_uses_private_machine_file_and_matching_response(tmp_path):
     token.chmod(0o600)
     with pytest.raises(JobError,match='hub_unavailable'):
         asyncio.run(check({'sub':'user/bob'},'campaign/alpha'))
+
+
+def test_private_fifo_is_rejected_without_blocking_or_http(tmp_path):
+    path=tmp_path/'fifo'
+    os.mkfifo(path,0o600)
+    def forbidden(request):
+        pytest.fail('No HTTP request for a FIFO')
+    check=HubMembership(token_file=path,transport=httpx.MockTransport(forbidden))
+    started=time.monotonic()
+    with pytest.raises(JobError,match='hub_unavailable'):
+        asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))
+    assert time.monotonic()-started<1
+
+
+def test_styles_localized_paginated_without_prompt_template(rest):
+    client,key,_=rest
+    response=client.get('/api/v1/styles?lang=fr&type=battlemap&limit=1',headers=headers(key))
+    assert response.status_code==200
+    body=response.json()
+    assert body['total']==3 and len(body['items'])==1
+    assert body['items'][0]['formats']=={'battlemap':[1024,1024]}
+    assert body['items'][0]['display_name']==body['items'][0]['name']['fr']
+    assert 'prompt_template' not in response.text
+    assert client.get('/api/v1/styles?lang=es',headers=headers(key)).status_code==422
 
 
 @pytest.mark.parametrize('status,body',[(503,{}),(302,{}),(200,{'active':'true'}),(200,{'subject':'user/alice','campaign_ref':'campaign/alpha','active':False,'role':None})])

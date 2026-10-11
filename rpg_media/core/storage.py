@@ -130,7 +130,7 @@ class AssetStore:
             asset = session.get(Asset, "asset/" + ident)
         return asset if asset is not None and may_read(asset, principal) else None
 
-    def list(self, principal, *, universe_ref=None, type=None, limit=50, offset=0):
+    def list(self, principal, *, universe_ref=None, campaign_ref=None, type=None, limit=50, offset=0):
         gm=[ref for ref,role in principal['campaigns'].items() if role=='gm']
         if principal['token_use']=='service':
             visible=Asset.campaign_ref.in_(gm)
@@ -143,6 +143,8 @@ class AssetStore:
         conditions=[visible]
         if universe_ref is not None:
             conditions.append(Asset.universe_ref==universe_ref)
+        if campaign_ref is not None:
+            conditions.append(Asset.campaign_ref==campaign_ref)
         if type is not None:
             conditions.append(Asset.type==type)
         with Session(self.engine) as session:

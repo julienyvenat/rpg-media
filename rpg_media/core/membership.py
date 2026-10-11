@@ -21,7 +21,7 @@ class HubMembership:
         try:
             if self.token_file is None:
                 raise JobError("hub_unavailable")
-            fd=os.open(self.token_file,os.O_RDONLY|os.O_NOFOLLOW)
+            fd=os.open(self.token_file,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             with os.fdopen(fd,"rb") as file:
                 info=os.fstat(file.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_mode&0o077:

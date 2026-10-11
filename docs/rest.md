@@ -22,8 +22,10 @@ Un cache hit garde le même ID et revérifie l'appartenance actuelle.
 
 `GET /api/v1/jobs/{uuid}?wait_seconds=0` exige `media:read` : propriétaire
 autorisé ou MJ de campagne ; attente optionnelle bornée à 30 secondes.
-Retour : id, status, asset_ids ordonnés, error_code, dates UTC. Aucun texte,
-prompt, identité interne ni credential dans la réponse.
+Retour : id, status, asset_ids ordonnés, error_code, dates UTC, provider,
+model et cost_estimate en EUR. Un job vocal terminé expose ses segments
+(index, texte, asset_id, URL) uniquement au propriétaire ou au MJ autorisé.
+Aucun prompt image, identité interne ni credential dans la réponse.
 
 `GET /api/v1/assets/{uuid}` et `/file` exigent `media:read`. Les métadonnées
 n'exposent ni owner_sub, prompt, generation_parameters ou empreinte du job.
@@ -31,13 +33,16 @@ Provenance complète préservée, coût explicite et URL relative de fichier.
 Métadonnées/jobs : Cache-Control no-store. Fichier : cache privé, Vary
 Authorization et contrôle d'accès avant 304. Une URL seule ne donne pas accès.
 
-`GET /api/v1/assets` filtre par universe_ref et type (portrait, scene,
+`GET /api/v1/assets` filtre par universe_ref, campaign_ref et type (portrait, scene,
 battlemap, cover, voice). Pagination items/total/limit/offset, limit 1..200
 (50 par défaut), offset >=0 ; visibilité appliquée en SQL avant total et
 pagination. Joueur : ses assets et ceux révélés dans ses campagnes ; MJ :
 assets de sa campagne ; service : uniquement campagnes gm explicites.
 lang en/fr choisit display_title, avec repli en ; title et provenance
 bilingues sont conservés. Les lectures privées utilisent les claims JWT.
+`GET /api/v1/styles` utilise le même scope et la même pagination ; filtre
+univers/type image, noms localisés et dimensions. Les overrides d'univers
+remplacent les presets portant le même ID. Aucun template de prompt exposé.
 
 ## Exécution et configuration
 
@@ -48,6 +53,7 @@ hub/fournisseur indisponible 503, permission 403, entrée invalide 422.
 
 Pour générer, `MEDIA_HUB_TOKEN_FILE` pointe vers un fichier régulier privé
 (mode 600), contenant un jeton machine aud rpg-hub, scope hub:membership.
+Ouverture non bloquante et contrôle du type : un FIFO est immédiatement refusé.
 Il est rechargé à chaque vérification et transmis uniquement en header à
 `MEDIA_HUB_ORIGIN` (HTTPS, origine sans chemin, défaut hub.jdr.yvenat.eu).
 Le hub valide son client et les campagnes autorisées. Timeout 5 s, aucun

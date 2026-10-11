@@ -1,12 +1,16 @@
 from datetime import timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Response
 from pydantic import Field
+from sqlmodel import Session
 
 from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import Generation
+from rpg_media.core.models import BudgetReservation
+from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
 
@@ -36,9 +40,29 @@ def asset_view(asset, lang="en"):
     return data
 
 
-def job_view(job):
-    return {"id":job.id,"status":job.status,"asset_ids":job.asset_ids,"error_code":job.error_code,
-            "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at)}
+def job_view(job,queue):
+    with Session(queue.store.engine) as session:
+        reservation=session.get(BudgetReservation,job.id)
+    result={"id":job.id,"status":job.status,"asset_ids":job.asset_ids,"error_code":job.error_code,
+            "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
+            "provider":job.request['provider_name'],"model":job.request['model'],
+            "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"}}
+    if job.request.get('kind')=='speech':
+        result['segments']=[{'index':index,'text':segment['text'],'asset_id':asset_id,
+                            'url':f"/api/v1/assets/{asset_id.removeprefix('asset/')}/file"}
+            for index,(segment,asset_id) in enumerate(zip(job.request['segments'],job.asset_ids))] if job.status=='done' else []
+    return result
+
+
+def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
+    formats={key:list(value) for key,value in FORMATS.items() if type is None or key==type}
+    choices=queue.styles.list(universe_ref)
+    # Overrides replace presets for the same id in the selected universe.
+    styles={style.id:style for style in choices}
+    items=[{'id':style.id,'name':style.name,'display_name':style.name[lang] or style.name['en'],
+            'version':style.version,'universe_ref':style.universe_ref,'formats':formats}
+            for style in sorted(styles.values(),key=lambda s:s.id)]
+    return {'items':items[offset:offset+limit],'total':len(items),'limit':limit,'offset':offset}
 
 
 def register_routes(app, queue, store):
@@ -47,14 +71,14 @@ def register_routes(app, queue, store):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'
-        return job_view(job)
+        return job_view(job,queue)
 
     @app.post('/api/v1/speech',status_code=202)
     async def speech(body:SpeechGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'
-        return job_view(job)
+        return job_view(job,queue)
 
     @app.get('/api/v1/jobs/{ident}')
     async def job(ident:UUID,response:Response,wait_seconds:int=Query(default=0,ge=0,le=30),principal=Depends(read_principal)):
@@ -62,13 +86,21 @@ def register_routes(app, queue, store):
         if result is None:
             raise HTTPException(404)
         response.headers['Cache-Control']='no-store'
-        return job_view(result)
+        return job_view(result,queue)
 
     @app.get('/api/v1/assets')
     def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
+               campaign_ref:str|None=Query(default=None,max_length=200),
                type:Literal['portrait','scene','battlemap','cover','voice']|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
-        items,total=store.list(principal,universe_ref=universe_ref,type=type,limit=limit,offset=offset)
+        items,total=store.list(principal,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,limit=limit,offset=offset)
         response.headers['Cache-Control']='no-store'
         return {"items":[asset_view(asset,lang) for asset in items],"total":total,"limit":limit,"offset":offset}
+
+    @app.get('/api/v1/styles')
+    def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
+               type:Literal['portrait','scene','battlemap','cover']|None=None,lang:Literal['en','fr']='en',
+               limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),principal=Depends(read_principal)):
+        response.headers['Cache-Control']='no-store'
+        return styles_view(queue,universe_ref,type,lang,limit,offset)
