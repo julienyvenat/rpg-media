@@ -16,6 +16,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.images import ImageProvider, ImageRequest, ProviderError
+from rpg_media.providers.speech import SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from .models import BudgetReservation, Job
 from .storage import AssetStore
 from .styles import StyleCatalog
@@ -29,7 +30,8 @@ class JobError(ValueError):
 
 class Generation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    image: ImageRequest
+    image: ImageRequest | None = None
+    speech: SpeechRequest | None = None
     provider: str = Field(min_length=1, max_length=100)
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
     universe_ref: str | None = Field(default=None, max_length=300)
@@ -38,6 +40,10 @@ class Generation(BaseModel):
 
     @model_validator(mode="after")
     def bounded_provenance(self):
+        if (self.image is None)==(self.speech is None):
+            raise ValueError("Exactly one generation kind required")
+        if self.speech is not None and self.style_id is not None:
+            raise ValueError("Image style cannot apply to speech")
         encoded = json.dumps(self.provenance, allow_nan=False)
         if len(encoded.encode()) > 16384:
             raise ValueError("Provenance too large")
@@ -102,10 +108,11 @@ async def unavailable_membership(principal, campaign):
 
 
 class JobQueue:
-    def __init__(self, store: AssetStore, providers: dict[str, ImageProvider], *,
-                 membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None):
+    def __init__(self, store: AssetStore, providers: dict[str, ImageProvider | SpeechProvider], *,
+                 membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None, voices=None):
         self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
         self.styles = styles or StyleCatalog()
+        self.voices = voices or VoiceCatalog()
         self.task = None
         self.lock_file = None
         SQLModel.metadata.create_all(store.engine)
@@ -131,11 +138,27 @@ class JobQueue:
         provider = self.providers.get(generation.provider)
         if provider is None:
             raise JobError("provider_unavailable")
-        image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
-        image = ImageRequest.model_validate(image.model_dump())
-        provider.validate_format(image)
+        if generation.image is not None:
+            if not isinstance(provider,ImageProvider):
+                raise JobError("unsupported_operation")
+            image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
+            image = ImageRequest.model_validate(image.model_dump())
+            requests=[image]
+            content={"image":image.model_dump(mode="json"),"input_prompt":generation.image.prompt}
+            kind="image"
+        else:
+            if not isinstance(provider,SpeechProvider):
+                raise JobError("unsupported_operation")
+            speech=SpeechRequest.model_validate(self.voices.apply(generation.speech,generation.campaign_ref).model_dump())
+            requests=[speech.model_copy(update={"text":segment}) for segment in split_text(speech.text,provider.max_characters)]
+            content={"speech":speech.model_dump(mode="json"),"input_text":generation.speech.text,
+                     "segments":[request.model_dump(mode="json") for request in requests]}
+            style=None
+            kind="speech"
+        for request in requests:
+            provider.validate_format(request)
         payload = {
-            "schema": 1, "image": image.model_dump(mode="json"), "input_prompt": generation.image.prompt,
+            "schema": 2, "kind":kind, **content,
             "universe_ref": generation.universe_ref, "campaign_ref": generation.campaign_ref,
             "style": {"id":style.id,"version":style.version} if style else None,
             "provider": generation.provider, "provider_name": provider.name, "model": provider.model,
@@ -143,11 +166,11 @@ class JobQueue:
             "owner_sub": principal["sub"],
         }
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
-        return provider, image, payload, fingerprint
+        return provider, requests, payload, fingerprint
 
     async def submit(self, generation: Generation, principal: dict) -> Job:
         await self.authorize(principal, generation.campaign_ref, submitting=True)
-        provider, image, payload, fingerprint = self.prepared(generation, principal)
+        provider, requests, payload, fingerprint = self.prepared(generation, principal)
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
         payload["identity"] = identity
@@ -156,7 +179,7 @@ class JobQueue:
             existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
             if existing:
                 return existing
-            reserve = self.limits.euros(provider.cost_upper_bound(image), "USD")
+            reserve = sum(self.limits.euros(provider.cost_upper_bound(request), "USD") for request in requests)
             since = datetime.now(timezone.utc)-timedelta(days=1)
             user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==principal["sub"], Job.created_at>=since)).one()
             if user_count >= self.limits.user_per_day:
@@ -217,12 +240,12 @@ class JobQueue:
             session.refresh(job)
             return job
 
-    def finish(self, ident, *, asset=None, error=None, actual=None, release=False):
+    def finish(self, ident, *, assets=None, error=None, actual=None, release=False):
         with Session(self.store.engine) as session:
             job=session.get(Job,ident)
             reservation=session.get(BudgetReservation,ident)
-            job.status="done" if asset else "failed"
-            job.asset_ids=[asset.id] if asset else []
+            job.status="done" if assets else "failed"
+            job.asset_ids=[asset.id for asset in assets] if assets else []
             job.error_code=error
             job.updated_at=datetime.now(timezone.utc)
             if actual is not None:
@@ -247,8 +270,10 @@ class JobQueue:
             provider=self.providers.get(payload["provider"])
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
-            image=ImageRequest.model_validate(payload["image"])
-            current_bound=self.limits.euros(provider.cost_upper_bound(image),"USD")
+            speech=payload.get("kind")=="speech"
+            requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
+                      else [ImageRequest.model_validate(payload["image"])])
+            current_bound=sum(self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests)
             with Session(self.store.engine) as session:
                 reserved=session.get(BudgetReservation,job.id).estimated_eur_micros
                 reservations=session.exec(select(BudgetReservation)).all()
@@ -257,17 +282,29 @@ class JobQueue:
                 raise JobError("budget_exceeded")
             if current_bound > reserved:
                 raise JobError("budget_exceeded")
-            sent=True
-            result=await provider.generate(image)
-            actual=self.limits.euros(result.cost_amount,result.cost_currency)
-            if actual > reserved or result.provider!=provider.name or result.model!=provider.model:
-                raise JobError("provider_contract_violation")
-            asset=await asyncio.to_thread(self.store.create, result.content,
-                type=image.type, mime=result.mime, request_fingerprint=job.request_fingerprint,
-                owner_sub=job.owner_sub, campaign_ref=job.campaign_ref, universe_ref=payload["universe_ref"],
-                prompt=image.prompt, provider=result.provider, model=result.model, lang=image.lang,
-                cost_amount=result.cost_amount, cost_currency=result.cost_currency, provenance=payload["provenance"])
-            await asyncio.to_thread(self.finish,job.id,asset=asset,actual=actual)
+            entries=[]
+            known_actual=0
+            for index,request in enumerate(requests):
+                await self.authorize(payload["identity"],job.campaign_ref)
+                sent=True
+                actual=None
+                result=await provider.generate(request)
+                known_actual+=self.limits.euros(result.cost_amount,result.cost_currency)
+                actual=known_actual
+                if actual > reserved or result.provider!=provider.name or result.model!=provider.model:
+                    raise JobError("provider_contract_violation")
+                parameters={"provider_config_version":provider.config_version, "style":payload["style"],
+                            "request":request.model_dump(mode="json")}
+                if speech:
+                    parameters.update(index=index,segment_count=len(requests),duration_seconds=validate_audio(result.content,result.mime))
+                entries.append((result.content,dict(
+                    type="voice" if speech else request.type, mime=result.mime, request_fingerprint=job.request_fingerprint,
+                    owner_sub=job.owner_sub, campaign_ref=job.campaign_ref, universe_ref=payload["universe_ref"],
+                    prompt=request.text if speech else request.prompt, provider=result.provider, model=result.model, lang=request.lang,
+                    cost_amount=result.cost_amount, cost_currency=result.cost_currency, provenance=payload["provenance"],
+                    generation_parameters=parameters)))
+            assets=await asyncio.to_thread(self.store.create_many,entries)
+            await asyncio.to_thread(self.finish,job.id,assets=assets,actual=actual)
         except asyncio.CancelledError:
             # No automatic replay of an interrupted, possibly billable call.
             await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual)

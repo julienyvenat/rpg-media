@@ -26,6 +26,7 @@ class Asset(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
     revealed: bool = False
+    generation_parameters: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
 class Job(SQLModel, table=True):

@@ -10,7 +10,7 @@ import tempfile
 from uuid import UUID
 
 from PIL import Image
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
 from rpg_media.config import Settings
@@ -45,6 +45,11 @@ class AssetStore:
             dbapi.execute("PRAGMA busy_timeout=30000")
             dbapi.execute("PRAGMA foreign_keys=ON")
         SQLModel.metadata.create_all(self.engine)
+        # Additive migration for assets created before speech parameters existed.
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            if "generation_parameters" not in {column["name"] for column in inspect(connection).get_columns("asset")}:
+                connection.execute(text("ALTER TABLE asset ADD COLUMN generation_parameters JSON NOT NULL DEFAULT '{}'"))
 
     def close(self):
         self.engine.dispose()
@@ -58,7 +63,7 @@ class AssetStore:
             raise ValueError("Invalid stored asset")
         return path
 
-    def create(self, content: bytes, **metadata) -> Asset:
+    def _stage(self, content: bytes, **metadata) -> Asset:
         mime = metadata.get("mime")
         if (not content or len(content) > self.settings.max_asset_bytes or mime not in EXTENSIONS
                 or metadata.get("type") not in TYPES or metadata.get("lang", "en") not in ("en", "fr")):
@@ -97,14 +102,22 @@ class AssetStore:
                 os.fsync(output.fileno())
             os.replace(temporary, path)
             temporary = None
-            with Session(self.engine) as session:
-                session.add(asset)
-                session.commit()
-                session.refresh(asset)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
         return asset
+
+    def create_many(self, entries) -> list[Asset]:
+        assets=[self._stage(content,**metadata) for content,metadata in entries]
+        with Session(self.engine) as session:
+            session.add_all(assets)
+            session.commit()
+            for asset in assets:
+                session.refresh(asset)
+        return assets
+
+    def create(self, content: bytes, **metadata) -> Asset:
+        return self.create_many([(content,metadata)])[0]
 
     def get(self, ident: str, principal: dict) -> Asset | None:
         try:
