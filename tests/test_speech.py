@@ -102,6 +102,28 @@ def test_all_segments_reserved_before_any_call(queue):
         assert reservation.actual_eur_micros==900000 and reservation.status=="settled"
 
 
+def test_segment_overrun_stops_before_next_billable_call(queue):
+    calls=[]
+    class Overruns(FakeSpeechProvider):
+        max_characters=10
+        def cost_upper_bound(self,request):
+            return Decimal("0.4")
+        async def generate(self,request):
+            calls.append(request.text)
+            return replace(await super().generate(request),cost_amount=Decimal("0.7"))
+    queue.providers={"fake":Overruns()}
+    queue.limits=Limits(global_eur=Decimal("0.8"),usd_to_eur=Decimal("1"))
+    job=run(queue.submit(generation("a"*20),identity()))
+    run(queue.run_one())
+    failed=queue.get(job.id.removeprefix("job/"),identity())
+    assert failed.status=="failed" and failed.error_code=="provider_contract_violation"
+    assert len(calls)==1 and failed.asset_ids==[]
+    with Session(queue.store.engine) as session:
+        assert session.exec(select(Asset)).all()==[]
+        reservation=session.get(BudgetReservation,job.id)
+        assert reservation.status=="settled" and reservation.actual_eur_micros==700000
+
+
 def test_partial_failure_does_not_publish_segments_and_keeps_reservation(queue):
     class Broken(FakeSpeechProvider):
         max_characters=10

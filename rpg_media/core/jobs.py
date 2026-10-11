@@ -273,7 +273,8 @@ class JobQueue:
             speech=payload.get("kind")=="speech"
             requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
                       else [ImageRequest.model_validate(payload["image"])])
-            current_bound=sum(self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests)
+            segment_bounds=[self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests]
+            current_bound=sum(segment_bounds)
             with Session(self.store.engine) as session:
                 reserved=session.get(BudgetReservation,job.id).estimated_eur_micros
                 reservations=session.exec(select(BudgetReservation)).all()
@@ -289,9 +290,10 @@ class JobQueue:
                 sent=True
                 actual=None
                 result=await provider.generate(request)
-                known_actual+=self.limits.euros(result.cost_amount,result.cost_currency)
+                segment_actual=self.limits.euros(result.cost_amount,result.cost_currency)
+                known_actual+=segment_actual
                 actual=known_actual
-                if actual > reserved or result.provider!=provider.name or result.model!=provider.model:
+                if segment_actual > segment_bounds[index] or actual > reserved or result.provider!=provider.name or result.model!=provider.model:
                     raise JobError("provider_contract_violation")
                 parameters={"provider_config_version":provider.config_version, "style":payload["style"],
                             "request":request.model_dump(mode="json")}
