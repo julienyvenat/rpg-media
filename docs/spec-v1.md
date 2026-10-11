@@ -66,6 +66,11 @@ internes ne sont jamais acceptés en entrée ni exposés dans les réponses.
 
 Dates UTC ISO 8601 ; montants décimaux, jamais flottants. Les secrets ne sont
 stockés ni dans `request`, ni dans les empreintes, ni dans les logs.
+Images et voix acceptent un même objet `provenance` : `source_ref` (référence
+inter-services et édition si rules), `license` (chaîne ou null),
+`attribution {en,fr}` et `modification_notice {en,fr}`. Cet objet est stocké
+tel quel dans Asset et Job, inclus dans leurs réponses et dans l'empreinte.
+Sa sérialisation est canonique, sans omission des champs null.
 La provenance et l'attribution fournies en entrée sont conservées. Le service
 n'invente pas de licence pour un média généré : valeur inconnue explicite.
 Les résultats contenant du contenu sous licence conservent son attribution.
@@ -107,7 +112,8 @@ Au redémarrage, les jobs restés `running` deviennent `failed` avec
 
 L'empreinte inclut version de schéma, type, prompt exact, univers, style et
 version, langue, format, grille, fournisseur, modèle et paramètres effectifs,
-voix et découpage audio, propriétaire et campagne. Les champs sont sérialisés
+voix et découpage audio, propriétaire, campagne et objet provenance complet
+(source, édition, licence, attribution, modifications). Les champs sont sérialisés
 dans un ordre déterministe. Le texte n'est pas traduit ni normalisé au point
 d'en changer le sens. Le cache ne partage aucun résultat entre propriétaires
 ou campagnes. Deux demandes simultanées de même empreinte réutilisent le
@@ -142,8 +148,8 @@ Les listes retournent `{items, total, limit, offset}`.
 
 | Méthode et route | Contrat |
 | --- | --- |
-| `POST /images` | `type`, `prompt`, `universe_ref`, `campaign_ref`, `style_id`, `format`, `grid?`, `provider?`, `model?`, `lang` ; 202 avec job et `Location` |
-| `POST /speech` | `text`, `source_ref?`, `campaign_ref`, `voice_id`, `provider?`, `lang` ; 202 avec job et `Location` |
+| `POST /images` | `type`, `prompt`, `universe_ref`, `campaign_ref`, `style_id`, `format`, `grid?`, `provider?`, `model?`, `provenance?`, `lang` ; 202 avec job et `Location` |
+| `POST /speech` | `text`, `provenance?`, `campaign_ref`, `voice_id`, `provider?`, `lang` ; 202 avec job et `Location` |
 | `GET /jobs/{uuid}` | État et résultats ; `wait_seconds` entier de 0 à 30, défaut 0 ; état courant rendu à expiration |
 | `GET /assets/{uuid}` | Métadonnées et URL stable du fichier |
 | `GET /assets` | Filtres `universe_ref`, `campaign_ref`, `type`, pagination |
@@ -181,7 +187,13 @@ enregistrée dans les métadonnées, jamais déduite du seul lien à une campagn
 Un service doit avoir la
 portée de génération ou lecture et une campagne autorisée explicite. Les
 listes, jobs, fichiers et cache appliquent ces contrôles. Aucun accès privé
-anonyme. Le transport stdio utilise un fichier privé `RPG_TOKEN_FILE`
+anonyme.
+
+Pour toute génération, l'appartenance actuelle à la campagne est vérifiée
+auprès du hub avant réservation de budget et appel fournisseur ; hub
+indisponible implique refus, même sur une demande susceptible de cache hit.
+Les tests d'intégration couvrent l'exclusion et l'indisponibilité du hub.
+Le transport stdio utilise un fichier privé `RPG_TOKEN_FILE`
 relu et vérifié avant chaque appel protégé,
 jamais une exemption d'autorisation.
 
@@ -216,6 +228,9 @@ identifiants, données, attribution et autorisations concordent avec REST.
 9. Tâche 09 : revue finale indépendante contre l'objectif par l'Architecte.
 
 Tests sans réseau : stockage/relecture, absence de chemin arbitraire, MIME,
+conservation de provenance sur cache hit, demandes identiques sauf source
+ou attribution produisant des métadonnées distinctes (mêmes octets disque
+possibles par content_sha256),
 empreintes et paramètres, déduplication concurrente, plafond zéro et coût
 inconnu, erreurs sans secrets, reprise après interruption, découpage audio,
 grille exacte, isolation des campagnes et cohérence REST/MCP. Les tests du
