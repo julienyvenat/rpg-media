@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
-from datetime import timezone
+from typing import Literal
 from time import perf_counter
 from uuid import UUID, uuid4
 
@@ -16,14 +16,23 @@ from starlette.routing import Route
 from rpg_media.mcp.server import create_mcp
 from rpg_media.config import Settings
 from rpg_media.core.auth import IdentityVerifier, read_principal
+from rpg_media.core.jobs import JobError, JobQueue, Limits
+from rpg_media.core.membership import HubMembership
+from rpg_media.providers.images import ProviderError
+from rpg_media.providers.registry import configured_providers
+from .media import asset_view, register_routes
 from rpg_media.core.observability import LOGGER, configure_logging
 from rpg_media.core.storage import AssetStore
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, providers=None, membership=None, limits=None, run_worker=True) -> FastAPI:
     configure_logging()
     settings = settings or Settings.from_env()
     store = AssetStore(settings)
+    queue=JobQueue(store,configured_providers() if providers is None else providers,
+        membership=membership if membership is not None else HubMembership(
+            os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE')),
+        limits=limits if limits is not None else Limits.from_env())
     mcp = create_mcp()
     allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
     allowed_hosts.extend(h.strip() for h in os.environ.get("MEDIA_ALLOWED_HOSTS", "").split(",") if h.strip())
@@ -35,8 +44,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app):
         try:
             async with mcp_app.router.lifespan_context(mcp_app):
+                if run_worker:
+                    await queue.start()
                 yield
         finally:
+            await queue.stop()
             store.close()
 
     app = FastAPI(title="rpg-media", version="0.1.0", docs_url="/api/docs", redoc_url=None,
@@ -44,10 +56,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.mcp = mcp
     app.state.store = store
     app.state.identity = IdentityVerifier(settings)
+    app.state.queue = queue
 
-    def error(request, status, headers=None):
-        codes = {401:"unauthorized", 403:"forbidden", 404:"not_found", 422:"validation_error", 500:"internal_error"}
-        return JSONResponse({"error":{"code":codes.get(status,"http_error"), "message":"Request failed", "details":[]},
+    def error(request, status, headers=None, reason=None):
+        codes = {400:'bad_request',401:"unauthorized", 403:"forbidden", 404:"not_found",409:'conflict',
+                 422:"validation_error",429:'rate_limited',500:"internal_error",503:'service_unavailable'}
+        return JSONResponse({"error":{"code":codes.get(status,"bad_request"), "message":"Request failed", "details":[{'code':reason}] if reason else []},
                              "request_id":request.state.request_id}, status_code=status, headers=headers)
 
     @app.middleware("http")
@@ -76,6 +90,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def invalid(request, exc):
         return error(request, 422)
 
+    @app.exception_handler(JobError)
+    @app.exception_handler(ProviderError)
+    async def generation_error(request, exc):
+        code=exc.code
+        if code=='forbidden':
+            status=403
+        elif code in ('hub_unavailable','provider_unavailable'):
+            status=503
+        elif code in ('user_quota_exceeded','campaign_quota_exceeded','budget_exceeded'):
+            status=429
+        else:
+            status=422
+        return error(request,status,reason=code)
+
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         return {"status": "ok", "service": "rpg-media"}
@@ -87,13 +115,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return asset
 
     @app.get("/api/v1/assets/{ident}")
-    def asset_metadata(ident: UUID, principal: dict = Depends(read_principal)):
+    def asset_metadata(ident: UUID, response:Response, lang:Literal['en','fr']='en', principal: dict = Depends(read_principal)):
         asset = asset_for(str(ident), principal)
-        data = asset.model_dump(exclude={"prompt", "owner_sub"})
-        data["created_at"] = asset.created_at.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
-        data["cost_amount"] = str(asset.cost_amount)
-        data["url"] = f"/api/v1/assets/{ident}/file"
-        return data
+        response.headers['Cache-Control']='no-store'
+        return asset_view(asset,lang)
 
     @app.get("/api/v1/assets/{ident}/file")
     def asset_file(ident: UUID, request: Request, principal: dict = Depends(read_principal)):
@@ -109,5 +134,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return Response(status_code=304, headers=headers)
         return FileResponse(path, media_type=asset.mime, headers=headers)
 
+    register_routes(app,queue,store)
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
     return app

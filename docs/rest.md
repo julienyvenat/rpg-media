@@ -1,0 +1,68 @@
+# API REST media
+
+Authentification `Authorization: Bearer …`, JWT RS256 audience `rpg-media`,
+issuer/JWKS configurés selon le contrat plateforme. Aucun cookie de session.
+OpenAPI : `/api/openapi.json`, documentation : `/api/docs`.
+
+`POST /api/v1/images` exige `media:generate` et un objet `image` avec type,
+prompt, dimensions, lang en/fr (en par défaut), plus provider, campaign_ref,
+universe_ref, style_id et provenance optionnels. Provider par défaut
+`fake-image` : image de test déterministe. Exemple de corps :
+
+```json
+{"image":{"type":"portrait","prompt":"Un dragon","width":1024,"height":1024,"lang":"fr"},"campaign_ref":"campaign/demo"}
+```
+
+`POST /api/v1/speech` exige `media:generate` et un objet `speech` avec text,
+lang, voice_id, character_ref éventuel et format. Provider par défaut
+`fake-speech` : tonalité de test, utiliser `format: "wav"` explicitement.
+OpenAI accepte mp3/wav mais son coût inconnu entraîne un refus avant appel.
+Les deux routes retournent 202, vue minimale du job et header `Location`.
+Un cache hit garde le même ID et revérifie l'appartenance actuelle.
+
+`GET /api/v1/jobs/{uuid}?wait_seconds=0` exige `media:read` : propriétaire
+autorisé ou MJ de campagne ; attente optionnelle bornée à 30 secondes.
+Retour : id, status, asset_ids ordonnés, error_code, dates UTC. Aucun texte,
+prompt, identité interne ni credential dans la réponse.
+
+`GET /api/v1/assets/{uuid}` et `/file` exigent `media:read`. Les métadonnées
+n'exposent ni owner_sub, prompt, generation_parameters ou empreinte du job.
+Provenance complète préservée, coût explicite et URL relative de fichier.
+Métadonnées/jobs : Cache-Control no-store. Fichier : cache privé, Vary
+Authorization et contrôle d'accès avant 304. Une URL seule ne donne pas accès.
+
+`GET /api/v1/assets` filtre par universe_ref et type (portrait, scene,
+battlemap, cover, voice). Pagination items/total/limit/offset, limit 1..200
+(50 par défaut), offset >=0 ; visibilité appliquée en SQL avant total et
+pagination. Joueur : ses assets et ceux révélés dans ses campagnes ; MJ :
+assets de sa campagne ; service : uniquement campagnes gm explicites.
+lang en/fr choisit display_title, avec repli en ; title et provenance
+bilingues sont conservés. Les lectures privées utilisent les claims JWT.
+
+## Exécution et configuration
+
+Le lifespan démarre un worker exclusif et le ferme proprement. Budget global
+et quotas : voir [jobs](jobs.md). Réponse d'erreur conforme plateforme,
+request_id corrélé ; codes métier sûrs dans error.details. Quota/budget 429,
+hub/fournisseur indisponible 503, permission 403, entrée invalide 422.
+
+Pour générer, `MEDIA_HUB_TOKEN_FILE` pointe vers un fichier régulier privé
+(mode 600), contenant un jeton machine aud rpg-hub, scope hub:membership.
+Il est rechargé à chaque vérification et transmis uniquement en header à
+`MEDIA_HUB_ORIGIN` (HTTPS, origine sans chemin, défaut hub.jdr.yvenat.eu).
+Le hub valide son client et les campagnes autorisées. Timeout 5 s, aucun
+redirect, réponse <=64 Kio avec sujet/campagne concordants. Absence de fichier,
+hub indisponible ou format invalide : refus de toute génération, cache inclus.
+Le worker revérifie avant chaque appel. Le endpoint hub identity/check sera
+fourni par hub04 ; tant qu'il manque, les générations restent refusées.
+Les tests injectent un contrôle factice explicite, jamais une autorisation en
+production. La rotation du fichier machine relève du lanceur, aucun refresh
+ou credential persistant ajouté dans media.
+
+Registre : fake-image/fake-speech disponibles sans réseau ; openrouter-image,
+openai-image, gemini-image activés avec leur clé d'environnement et
+MEDIA_OPENROUTER_IMAGE_MODEL, MEDIA_OPENAI_IMAGE_MODEL,
+MEDIA_GEMINI_IMAGE_MODEL respectivement. Aucun modèle image distant implicite.
+openai-speech activé avec OPENAI_API_KEY (MEDIA_OPENAI_SPEECH_MODEL, tts-1 par
+défaut). Les règles de coût continuent de refuser toute borne inconnue ;
+configurer une clé ne déclenche aucun appel.

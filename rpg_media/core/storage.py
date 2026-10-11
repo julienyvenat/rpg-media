@@ -10,8 +10,8 @@ import tempfile
 from uuid import UUID
 
 from PIL import Image
-from sqlalchemy import event, inspect, text
-from sqlmodel import Session, SQLModel, create_engine
+from sqlalchemy import and_, event, func, inspect, or_, text
+from sqlmodel import Session, SQLModel, create_engine, select
 
 from rpg_media.config import Settings
 from .models import Asset
@@ -129,3 +129,23 @@ class AssetStore:
         with Session(self.engine) as session:
             asset = session.get(Asset, "asset/" + ident)
         return asset if asset is not None and may_read(asset, principal) else None
+
+    def list(self, principal, *, universe_ref=None, type=None, limit=50, offset=0):
+        gm=[ref for ref,role in principal['campaigns'].items() if role=='gm']
+        if principal['token_use']=='service':
+            visible=Asset.campaign_ref.in_(gm)
+        else:
+            member=list(principal['campaigns'])
+            players=[ref for ref,role in principal['campaigns'].items() if role=='player']
+            visible=or_(Asset.campaign_ref.in_(gm),
+                and_(Asset.owner_sub==principal['sub'],or_(Asset.campaign_ref==None,Asset.campaign_ref.in_(member))),
+                and_(Asset.campaign_ref.in_(players),Asset.revealed==True))
+        conditions=[visible]
+        if universe_ref is not None:
+            conditions.append(Asset.universe_ref==universe_ref)
+        if type is not None:
+            conditions.append(Asset.type==type)
+        with Session(self.engine) as session:
+            total=session.exec(select(func.count()).select_from(Asset).where(*conditions)).one()
+            items=session.exec(select(Asset).where(*conditions).order_by(Asset.created_at,Asset.id).offset(offset).limit(limit)).all()
+        return items,total

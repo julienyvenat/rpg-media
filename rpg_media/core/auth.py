@@ -5,7 +5,8 @@ from threading import Lock
 from time import monotonic
 from urllib.parse import urlparse
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import httpx
 
 from rpg_media.config import Settings
@@ -66,7 +67,7 @@ class IdentityVerifier:
                                     audience="rpg-media", development=self.settings.development)
 
 
-def read_principal(request: Request) -> dict:
+def authenticated_principal(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))) -> dict:
     authorization = request.headers.get("Authorization", "")
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
@@ -75,8 +76,20 @@ def read_principal(request: Request) -> dict:
         principal = request.app.state.identity.verify(token)
     except Exception:
         raise HTTPException(401, headers={"WWW-Authenticate":"Bearer"}) from None
+    return principal
+
+
+def read_principal(principal: dict = Depends(authenticated_principal)) -> dict:
     try:
         require_scope(principal, "media:read")
+    except PermissionError:
+        raise HTTPException(403) from None
+    return principal
+
+
+def generate_principal(principal: dict = Depends(authenticated_principal)) -> dict:
+    try:
+        require_scope(principal, "media:generate")
     except PermissionError:
         raise HTTPException(403) from None
     return principal

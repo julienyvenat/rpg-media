@@ -1,0 +1,146 @@
+import asyncio
+from dataclasses import replace
+import json
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+import httpx
+import jwt
+import pytest
+
+from rpg_media.api.app import create_app
+from rpg_media.core.membership import HubMembership
+from rpg_media.core.jobs import JobError
+from .test_storage import headers, metadata, png, settings
+
+
+@pytest.fixture
+def rest(settings,tmp_path):
+    key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    jwk=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update(kid='test-key',use='sig',alg='RS256')
+    path=tmp_path/'public.json'
+    path.write_text(json.dumps({'keys':[jwk]}))
+    calls=[]
+    async def membership(principal,campaign):
+        calls.append((principal['sub'],campaign))
+        return principal['campaigns'].get(campaign) if campaign else 'active'
+    app=create_app(replace(settings,development=True,issuer='urn:rpg:dev:local',jwks_file=path),
+                   membership=membership,run_worker=False)
+    with TestClient(app) as client:
+        yield client,key,calls
+
+
+def image_request(**changes):
+    return {'image':{'type':'portrait','prompt':'PRIVATE_STORY','width':64,'height':64},
+            'campaign_ref':'campaign/alpha',**changes}
+
+
+def test_post_poll_safe_metadata_and_cache_membership(rest):
+    client,key,calls=rest
+    auth=headers(key,scope='media:generate')
+    first=client.post('/api/v1/images',json=image_request(),headers=auth)
+    assert first.status_code==202 and first.json()['status']=='queued'
+    assert first.headers['cache-control']=='no-store'
+    location=first.headers['location']
+    assert 'PRIVATE_STORY' not in first.text and 'request' not in first.json()
+    asyncio.run(client.app.state.queue.run_one())
+    done=client.get(location,headers=headers(key))
+    assert done.status_code==200 and done.json()['status']=='done'
+    asset_id=done.json()['asset_ids'][0].removeprefix('asset/')
+    view=client.get('/api/v1/assets/'+asset_id,headers=headers(key)).json()
+    assert view['url'].endswith('/file') and 'generation_parameters' not in view
+    assert 'PRIVATE_STORY' not in json.dumps(view)
+    assert client.post('/api/v1/images',json=image_request(),headers=auth).json()['id']==first.json()['id']
+    assert len(calls)==4  # submit, worker, per-segment, cache submit
+    async def excluded(*args):
+        return None
+    client.app.state.queue.membership=excluded
+    denied=client.post('/api/v1/images',json=image_request(),headers=auth)
+    assert denied.status_code==403
+    assert client.get(location,headers=headers(key,sub='user/bob')).status_code==404
+
+
+def test_speech_and_dedicated_route_schema(rest):
+    client,key,_=rest
+    auth=headers(key,scope='media:generate')
+    body={'speech':{'text':'Bonjour. '*1000,'lang':'fr','format':'wav'},'campaign_ref':'campaign/alpha'}
+    response=client.post('/api/v1/speech',json=body,headers=auth)
+    assert response.status_code==202
+    asyncio.run(client.app.state.queue.run_one())
+    job=client.get(response.headers['location'],headers=headers(key)).json()
+    assert job['status']=='done' and len(job['asset_ids'])>1
+    assert client.post('/api/v1/images',json=body,headers=auth).status_code==422
+    assert client.post('/api/v1/speech',json=image_request(),headers=auth).status_code==422
+
+
+def test_list_filters_visibility_before_count_and_pagination(rest,png):
+    client,key,_=rest
+    store=client.app.state.store
+    for changes in ({'owner_sub':'user/bob'}, {'campaign_ref':'campaign/other'},
+                    {'owner_sub':'user/bob','revealed':True}, {}, {'universe_ref':'codex:universe/other'}):
+        store.create(png,**metadata(**{'universe_ref':'codex:universe/alpha','generation_parameters':{'request':{'prompt':'SECRET'}},**changes}))
+    url='/api/v1/assets?universe_ref=codex:universe/alpha&type=portrait&limit=1'
+    result=client.get(url,headers=headers(key)).json()
+    assert result['total']==2 and len(result['items'])==1 and result['limit']==1 and result['offset']==0
+    second=client.get(url+'&offset=1',headers=headers(key)).json()
+    assert second['total']==2 and second['items'][0]['id']!=result['items'][0]['id']
+    assert 'SECRET' not in json.dumps(result) and 'private secret prompt' not in json.dumps(second)
+    assert client.get(url,headers=headers(key,sub='user/gm',role='gm')).json()['total']==3
+    machine=headers(key,sub='service/media',token_use='service',roles=['service'],role='gm')
+    assert client.get(url,headers=machine).json()['total']==3
+    wrong=headers(key,sub='service/media',token_use='service',roles=['service'],role='player')
+    assert client.get(url,headers=wrong).json()['total']==0
+
+
+def test_scopes_service_auth_and_validation_are_safe(rest):
+    client,key,_=rest
+    assert client.post('/api/v1/images',json=image_request()).status_code==401
+    assert client.post('/api/v1/images',json=image_request(),headers=headers(key)).status_code==403
+    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:generate')
+    assert client.post('/api/v1/images',json=image_request(),headers=machine).status_code==202
+    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='player',scope='media:generate')
+    assert client.post('/api/v1/images',json=image_request(),headers=machine).status_code==403
+    for query in ('limit=0','limit=201','offset=-1','lang=es','type=secret'):
+        response=client.get('/api/v1/assets?'+query,headers=headers(key))
+        assert response.status_code==422 and response.json()['error']['code']=='validation_error'
+    response=client.post('/api/v1/images',json=image_request(provider='unknown'),headers=headers(key,scope='media:generate'))
+    assert response.status_code==503 and response.json()['error']['code']=='service_unavailable'
+    assert response.headers['x-request-id']==response.json()['request_id']
+    schema=client.get('/api/openapi.json').json()
+    for path in ('/api/v1/images','/api/v1/speech','/api/v1/jobs/{ident}','/api/v1/assets'):
+        assert path in schema['paths']
+
+
+def test_hub_check_uses_private_machine_file_and_matching_response(tmp_path):
+    token=tmp_path/'hub.token'
+    token.write_text('PRIVATE_TOKEN\n')
+    token.chmod(0o600)
+    seen=[]
+    def reply(request):
+        seen.append(request)
+        return httpx.Response(200,json={'subject':'user/alice','campaign_ref':'campaign/alpha','active':True,'role':'gm'})
+    check=HubMembership(token_file=token,transport=httpx.MockTransport(reply))
+    assert asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))=='gm'
+    assert 'PRIVATE_TOKEN' not in str(seen[0].url)
+    assert seen[0].headers['authorization']=='Bearer PRIVATE_TOKEN'
+    token.chmod(0o644)
+    with pytest.raises(JobError,match='hub_unavailable'):
+        asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))
+    assert len(seen)==1
+    token.chmod(0o600)
+    with pytest.raises(JobError,match='hub_unavailable'):
+        asyncio.run(check({'sub':'user/bob'},'campaign/alpha'))
+
+
+@pytest.mark.parametrize('status,body',[(503,{}),(302,{}),(200,{'active':'true'}),(200,{'subject':'user/alice','campaign_ref':'campaign/alpha','active':False,'role':None})])
+def test_hub_failure_is_closed_and_nonactive_is_denied(tmp_path,status,body):
+    token=tmp_path/'hub.token'
+    token.write_text('private')
+    token.chmod(0o600)
+    check=HubMembership(token_file=token,transport=httpx.MockTransport(lambda r:httpx.Response(status,json=body)))
+    if status==200 and body.get('active') is False:
+        assert asyncio.run(check({'sub':'user/alice'},'campaign/alpha')) is None
+    else:
+        with pytest.raises(JobError,match='hub_unavailable'):
+            asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))
