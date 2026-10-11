@@ -115,6 +115,14 @@ def test_scopes_service_auth_and_validation_are_safe(rest):
     schema=client.get('/api/openapi.json').json()
     for path in ('/api/v1/images','/api/v1/speech','/api/v1/jobs/{ident}','/api/v1/assets'):
         assert path in schema['paths']
+    models=schema['components']['schemas']
+    assert set(models['LocalizedText']['properties'])=={'en','fr'}
+    assert models['AssetView']['properties']['title']['$ref'].endswith('/LocalizedText')
+    assert models['StyleView']['properties']['name']['$ref'].endswith('/LocalizedText')
+    assert 'segments' in models['JobView']['properties'] and 'cost_estimate' in models['JobView']['properties']
+    for path in ('/api/v1/jobs/{ident}','/api/v1/assets','/api/v1/assets/{ident}','/api/v1/styles'):
+        assert '$ref' in schema['paths'][path]['get']['responses']['200']['content']['application/json']['schema']
+        assert schema['paths'][path]['get']['security']==[{'HTTPBearer':[]}]
 
 
 def test_hub_check_uses_private_machine_file_and_matching_response(tmp_path):

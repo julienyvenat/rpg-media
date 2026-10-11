@@ -13,6 +13,7 @@ from rpg_media.core.models import BudgetReservation
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
+from .views import AssetPage, JobView, StylePage
 
 
 class ImageGeneration(Generation):
@@ -66,21 +67,21 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
-    @app.post('/api/v1/images',status_code=202)
+    @app.post('/api/v1/images',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def image(body:ImageGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'
         return job_view(job,queue)
 
-    @app.post('/api/v1/speech',status_code=202)
+    @app.post('/api/v1/speech',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def speech(body:SpeechGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'
         return job_view(job,queue)
 
-    @app.get('/api/v1/jobs/{ident}')
+    @app.get('/api/v1/jobs/{ident}',response_model=JobView,response_model_exclude_unset=True)
     async def job(ident:UUID,response:Response,wait_seconds:int=Query(default=0,ge=0,le=30),principal=Depends(read_principal)):
         result=await queue.wait(str(ident),principal,wait_seconds)
         if result is None:
@@ -88,7 +89,7 @@ def register_routes(app, queue, store):
         response.headers['Cache-Control']='no-store'
         return job_view(result,queue)
 
-    @app.get('/api/v1/assets')
+    @app.get('/api/v1/assets',response_model=AssetPage)
     def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
                type:Literal['portrait','scene','battlemap','cover','voice']|None=None,
@@ -98,7 +99,7 @@ def register_routes(app, queue, store):
         response.headers['Cache-Control']='no-store'
         return {"items":[asset_view(asset,lang) for asset in items],"total":total,"limit":limit,"offset":offset}
 
-    @app.get('/api/v1/styles')
+    @app.get('/api/v1/styles',response_model=StylePage)
     def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                type:Literal['portrait','scene','battlemap','cover']|None=None,lang:Literal['en','fr']='en',
                limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),principal=Depends(read_principal)):

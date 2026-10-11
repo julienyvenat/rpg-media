@@ -1,0 +1,77 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class LocalizedText(BaseModel):
+    en: str | None
+    fr: str | None
+
+
+class AssetView(BaseModel):
+    id: str
+    type: Literal['portrait','scene','battlemap','cover','voice']
+    mime: str
+    size_bytes: int
+    content_sha256: str
+    universe_ref: str | None
+    campaign_ref: str | None
+    title: LocalizedText
+    display_title: str | None
+    provider: str
+    model: str
+    lang: Literal['en','fr']
+    cost_amount: str
+    cost_currency: str
+    created_at: str
+    provenance: dict
+    revealed: bool
+    url: str
+
+
+class AssetPage(BaseModel):
+    items: list[AssetView]
+    total: int
+    limit: int
+    offset: int
+
+
+class CostEstimate(BaseModel):
+    amount: str
+    currency: Literal['EUR']
+
+
+class AudioSegment(BaseModel):
+    index: int
+    text: str
+    asset_id: str
+    url: str
+
+
+class JobView(BaseModel):
+    id: str
+    status: Literal['queued','running','done','failed']
+    asset_ids: list[str]
+    error_code: str | None
+    created_at: str
+    updated_at: str
+    provider: str
+    model: str
+    cost_estimate: CostEstimate
+    segments: list[AudioSegment] = Field(default_factory=list)
+
+
+class StyleView(BaseModel):
+    id: str
+    name: LocalizedText
+    display_name: str
+    version: int
+    universe_ref: str | None
+    formats: dict[str,list[int]]
+
+
+class StylePage(BaseModel):
+    items: list[StyleView]
+    total: int
+    limit: int
+    offset: int
