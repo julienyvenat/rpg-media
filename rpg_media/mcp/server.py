@@ -130,14 +130,14 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return {'service':'rpg-media','version':'0.1.0'}
         return await invoke(ctx,'service_info',operation)
 
-    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
+    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images ; défaut openrouter-image. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
     async def generate_image(body:ImageGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))
             return job_view(job,queue)
         return await invoke(ctx,'generate_image',operation)
 
-    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech. Segmentation et budget réservés avant appel ; coût inconnu refusé. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
+    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech ; défaut openai-speech et MP3. Segmentation et budget réservés avant appel ; coût inconnu refusé. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
     async def generate_speech(body:SpeechGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))

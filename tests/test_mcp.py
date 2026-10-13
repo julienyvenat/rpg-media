@@ -36,7 +36,7 @@ def test_mcp_http_generation_and_views_equal_rest(rest):
     asset=mcpjob['structuredContent']['asset_ids'][0].removeprefix('asset/')
     assert tool(client,'get_asset',{'ident':asset,'lang':'fr'},read)['structuredContent']==client.get('/api/v1/assets/'+asset+'?lang=fr',headers=read).json()
     assert tool(client,'list_styles',{'lang':'fr','limit':1},read)['structuredContent']==client.get('/api/v1/styles?lang=fr&limit=1',headers=read).json()
-    speech={'speech':{'text':'Bonjour. '*1000,'format':'wav','lang':'fr'},'campaign_ref':'campaign/alpha'}
+    speech={'speech':{'text':'Bonjour. '*1000,'format':'wav','lang':'fr'},'campaign_ref':'campaign/alpha','provider':'fake-speech'}
     vocal=tool(client,'generate_speech',{'body':speech},headers(key,scope='media:generate'))['structuredContent']
     asyncio.run(client.app.state.queue.run_one())
     ident=vocal['id'].removeprefix('job/')
@@ -116,3 +116,92 @@ def test_stdio_real_protocol_and_safe_unique_invocation_logs(tmp_path):
     ids=[str(UUID(event['request_id'])) for event in events]
     assert len(ids)==3 and len(set(ids))==3
     assert all(event['service']=='rpg-media' for event in events)
+
+
+@pytest.mark.parametrize('kind', ['image', 'speech'])
+def test_default_provider_unconfigured_refused_equally_rest_mcp(rest, monkeypatch, kind):
+    from rpg_media.providers.registry import configured_providers
+
+    client,key,_=rest
+    for variable in ('OPENROUTER_API_KEY','OPENAI_API_KEY','GEMINI_API_KEY'):
+        monkeypatch.delenv(variable,raising=False)
+    client.app.state.queue.providers=configured_providers()
+    body=({'image':{'type':'portrait','prompt':'A dragon','width':1024,'height':1024}}
+          if kind=='image' else {'speech':{'text':'Bonjour.'}})
+    body['campaign_ref']='campaign/alpha'
+    route='images' if kind=='image' else 'speech'
+    auth=headers(key,scope='media:generate')
+    response=client.post('/api/v1/'+route,json=body,headers=auth)
+    result=tool(client,'generate_'+kind,{'body':body},auth)
+    assert response.status_code==503
+    assert result['isError']
+    assert response.json()['error']==result['structuredContent']['error']
+    assert response.json()['error']['details']==[{'code':'provider_unavailable'}]
+
+
+def test_configured_default_openrouter_job_shared_rest_mcp(rest, monkeypatch):
+    import base64
+    import httpx
+    from rpg_media.providers.registry import configured_providers
+    from .test_image_providers import png as image_png
+
+    client,key,_=rest
+    monkeypatch.setenv('OPENROUTER_API_KEY','TEST_KEY')
+    monkeypatch.setenv('MEDIA_OPENROUTER_IMAGE_MODEL','test/image:free')
+    providers=configured_providers()
+    calls=[]
+    encoded=base64.b64encode(image_png(1024)).decode()
+    def reply(request):
+        calls.append(request)
+        if request.method=='GET':
+            return httpx.Response(200,json={'data':[{'id':'test/image:free',
+                'architecture':{'output_modalities':['image']},
+                'pricing':{'prompt':'0','completion':'0','request':'0','image':'0'}}]})
+        return httpx.Response(200,json={'choices':[{'message':{'images':[
+            {'image_url':{'url':'data:image/png;base64,'+encoded}}]}}],'usage':{'cost':0}})
+    providers['openrouter-image'].transport=httpx.MockTransport(reply)
+    client.app.state.queue.providers=providers
+    body={'image':{'type':'portrait','prompt':'A dragon','width':1024,'height':1024},
+          'campaign_ref':'campaign/alpha'}
+    auth=headers(key,scope='media:generate')
+    response=client.post('/api/v1/images',json=body,headers=auth)
+    result=tool(client,'generate_image',{'body':body},auth)
+    assert response.status_code==202 and not result.get('isError',False)
+    assert response.json()==result['structuredContent']
+    assert response.json()['provider']=='openrouter'
+    asyncio.run(client.app.state.queue.run_one())
+    done=client.get(response.headers['location'],headers=headers(key)).json()
+    assert done['status']=='done' and done['provider']=='openrouter'
+    assert [request.method for request in calls]==['GET','POST']
+
+
+def test_configured_default_openai_mp3_refused_for_unknown_cost_rest_mcp(rest, monkeypatch):
+    import httpx
+    from rpg_media.providers.registry import configured_providers
+
+    client,key,_=rest
+    monkeypatch.setenv('OPENAI_API_KEY','TEST_KEY')
+    monkeypatch.setenv('MEDIA_OPENAI_SPEECH_MODEL','tts-1')
+    providers=configured_providers()
+    def forbidden(request):
+        pytest.fail('Unknown billing must refuse before HTTP')
+    providers['openai-speech'].transport=httpx.MockTransport(forbidden)
+    client.app.state.queue.providers=providers
+    body={'speech':{'text':'Bonjour.'},'campaign_ref':'campaign/alpha'}
+    auth=headers(key,scope='media:generate')
+    response=client.post('/api/v1/speech',json=body,headers=auth)
+    result=tool(client,'generate_speech',{'body':body},auth)
+    assert response.status_code==422 and result['isError']
+    assert response.json()['error']==result['structuredContent']['error']
+    assert response.json()['error']['details']==[{'code':'cost_unknown'}]
+
+
+def test_explicit_fake_speech_mp3_refused_equally_rest_mcp(rest):
+    client,key,_=rest
+    body={'speech':{'text':'Bonjour.'},'provider':'fake-speech','campaign_ref':'campaign/alpha'}
+    auth=headers(key,scope='media:generate')
+    response=client.post('/api/v1/speech',json=body,headers=auth)
+    result=tool(client,'generate_speech',{'body':body},auth)
+    assert response.status_code==422 and result['isError']
+    assert response.json()['error']==result['structuredContent']['error']
+    assert response.json()['error']['details']==[{'code':'unsupported_format'}]

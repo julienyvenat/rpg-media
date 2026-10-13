@@ -7,7 +7,7 @@ OpenAPI : `/api/openapi.json`, documentation : `/api/docs`.
 `POST /api/v1/images` exige `media:generate` et un objet `image` avec type,
 prompt, dimensions, lang en/fr (en par défaut), plus provider, campaign_ref,
 universe_ref, style_id et provenance optionnels. Provider par défaut
-`fake-image` : image de test déterministe. Exemple de corps :
+`openrouter-image`, avec clé et modèle OpenRouter configurés. Exemple de corps :
 
 ```json
 {"image":{"type":"portrait","prompt":"Un dragon","width":1024,"height":1024,"lang":"fr"},"campaign_ref":"campaign/demo"}
@@ -15,7 +15,12 @@ universe_ref, style_id et provenance optionnels. Provider par défaut
 
 `POST /api/v1/speech` exige `media:generate` et un objet `speech` avec text,
 lang, voice_id, character_ref éventuel et format. Provider par défaut
-`fake-speech` : tonalité de test, utiliser `format: "wav"` explicitement.
+`openai-speech`, avec format `mp3` et voix `alloy` par défaut. Exemple minimal :
+
+```json
+{"speech":{"text":"Bonjour.","lang":"fr"},"campaign_ref":"campaign/demo"}
+```
+
 OpenAI accepte mp3/wav mais son coût inconnu entraîne un refus avant appel.
 Les deux routes retournent 202, vue minimale du job et header `Location`.
 Un cache hit garde le même ID et revérifie l'appartenance actuelle.
@@ -65,7 +70,13 @@ Les tests injectent un contrôle factice explicite, jamais une autorisation en
 production. La rotation du fichier machine relève du lanceur, aucun refresh
 ou credential persistant ajouté dans media.
 
-Registre : fake-image/fake-speech disponibles sans réseau ; openrouter-image,
+REST et MCP partagent ces défauts. Sans configuration du fournisseur réel,
+la génération renvoie `provider_unavailable` ; aucun repli factice. Pour un
+test sans réseau, choisir explicitement `provider: "fake-image"`, ou
+`provider: "fake-speech"` avec `speech.format: "wav"`. Le format MP3 est
+refusé par la fixture vocale, sans conversion implicite.
+
+Registre : fake-image/fake-speech disponibles sur sélection explicite ; openrouter-image,
 openai-image, gemini-image activés avec leur clé d'environnement et
 MEDIA_OPENROUTER_IMAGE_MODEL, MEDIA_OPENAI_IMAGE_MODEL,
 MEDIA_GEMINI_IMAGE_MODEL respectivement. Aucun modèle image distant implicite.

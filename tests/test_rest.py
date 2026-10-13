@@ -35,7 +35,7 @@ def rest(settings,tmp_path):
 
 def image_request(**changes):
     return {'image':{'type':'portrait','prompt':'PRIVATE_STORY','width':64,'height':64},
-            'campaign_ref':'campaign/alpha',**changes}
+            'campaign_ref':'campaign/alpha','provider':'fake-image',**changes}
 
 
 def test_post_poll_safe_metadata_and_cache_membership(rest):
@@ -66,7 +66,7 @@ def test_post_poll_safe_metadata_and_cache_membership(rest):
 def test_speech_and_dedicated_route_schema(rest):
     client,key,_=rest
     auth=headers(key,scope='media:generate')
-    body={'speech':{'text':'Bonjour. '*1000,'lang':'fr','format':'wav'},'campaign_ref':'campaign/alpha'}
+    body={'speech':{'text':'Bonjour. '*1000,'lang':'fr','format':'wav'},'campaign_ref':'campaign/alpha','provider':'fake-speech'}
     response=client.post('/api/v1/speech',json=body,headers=auth)
     assert response.status_code==202
     asyncio.run(client.app.state.queue.run_one())

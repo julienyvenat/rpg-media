@@ -19,13 +19,13 @@ from .views import AssetPage, JobView, StylePage
 class ImageGeneration(Generation):
     image: ImageRequest
     speech: None = None
-    provider: str = Field(default="fake-image",min_length=1,max_length=100)
+    provider: str = Field(default="openrouter-image",min_length=1,max_length=100)
 
 
 class SpeechGeneration(Generation):
     speech: SpeechRequest
     image: None = None
-    provider: str = Field(default="fake-speech",min_length=1,max_length=100)
+    provider: str = Field(default="openai-speech",min_length=1,max_length=100)
 
 
 def timestamp(value):

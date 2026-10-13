@@ -11,7 +11,11 @@ destiné à `rpg-media` avec scope `media:read`. Les fichiers utilisent ETag,
 cache privé et 304 après autorisation. L'anonyme et les autres campagnes
 ne voient aucun asset privé. Clé publique JWKS et issuer sont configurés,
 jamais dérivés du jeton ; l'émetteur dev exige `MEDIA_DEVELOPMENT=true`.
-La création reste interne au stockage jusqu'aux tâches génération/API.
+`POST /api/v1/images` et `/api/v1/speech` ainsi que les outils MCP créent
+des jobs ; voir [API et configuration](docs/rest.md). Les fournisseurs par
+défaut sont `openrouter-image` et `openai-speech` (MP3), avec refus si leur
+configuration manque. Les fixtures exigent un choix explicite de provider.
+Les coûts inconnus restent refusés avant appel, même avec une clé configurée.
 
 ## Installation
 
