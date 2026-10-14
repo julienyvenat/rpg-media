@@ -6,21 +6,24 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 import fcntl
 import hashlib
+import hmac
 import json
 import os
 from typing import Awaitable, Callable
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, text
+from sqlalchemy import func, text, inspect
 from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
 from rpg_media.providers.registry import image_provider_key
-from rpg_media.providers.speech import SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
+from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from .models import BudgetReservation, CampaignMediaPolicy, Job
 from .storage import AssetStore
 from .styles import StyleCatalog
+from .personal import PersonalModel, PersonalReservation, credential_cipher, personal_view
+from rpg_media.providers.personal_image import PersonalImageProvider, validate_personal_key
 
 
 class JobError(ValueError):
@@ -38,6 +41,7 @@ class Generation(BaseModel):
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
     universe_ref: str | None = Field(default=None, max_length=300)
     style_id: str | None = Field(default=None, max_length=200)
+    personal_model_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     provenance: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -62,14 +66,13 @@ class Generation(BaseModel):
                     raise ValueError("Invalid attribution")
         if (self.provenance.get("source_ref") or "").startswith("rules:") and not self.provenance.get("edition_id"):
             raise ValueError("Rules provenance requires edition")
-        if self.speech is not None and self.model is not None:
-            raise ValueError("Image model override only")
         return self
 
 
 class CampaignPolicyPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     image_model: str | None = Field(default=None, min_length=1, max_length=200)
+    speech_model: str | None = Field(default=None, min_length=1, max_length=200)
     responsible_sub: str | None = Field(default=None, pattern=r"^user/[a-zA-Z0-9_-]+$", max_length=200)
 
 
@@ -123,11 +126,106 @@ class JobQueue:
         self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
         self.styles = styles or StyleCatalog()
         self.voices = voices or VoiceCatalog()
+        self.cipher = credential_cipher()
+        self.personal_transport = None
         self.task = None
         self.lock_file = None
         SQLModel.metadata.create_all(store.engine)
         with store.engine.begin() as connection:
+            columns = {column["name"] for column in inspect(connection).get_columns("campaignmediapolicy")}
+            if "speech_model" not in columns:
+                connection.execute(text("ALTER TABLE campaignmediapolicy ADD COLUMN speech_model VARCHAR"))
             connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS active_job_fingerprint ON job(request_fingerprint) WHERE status != 'failed'"))
+
+    async def personal_authorize(self, principal):
+        if principal.get('token_use') != 'user':
+            raise JobError('forbidden')
+        await self.authorize(principal, None)
+        if self.cipher is None:
+            raise JobError('personal_models_disabled')
+
+    async def list_personal(self, principal):
+        await self.personal_authorize(principal)
+        with Session(self.store.engine) as session:
+            profiles = session.exec(select(PersonalModel).where(PersonalModel.owner_sub == principal['sub'])).all()
+            return {'items': [personal_view(profile) for profile in profiles]}
+
+    def personal_factory(self, profile):
+        try:
+            key = self.cipher.decrypt(profile.ciphertext.encode()).decode()
+            if profile.kind == 'image':
+                provider = PersonalImageProvider(api_key=key, model=profile.model, transport=self.personal_transport,
+                                                  max_bytes=self.store.settings.max_asset_bytes)
+            else:
+                from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
+                provider = OpenRouterSpeechProvider(api_key=key, model=profile.model, free=False,
+                    transport=self.personal_transport, max_bytes=self.store.settings.max_asset_bytes)
+            provider.config_version = profile.version
+            return provider
+        except Exception:
+            raise JobError('personal_credential_unavailable') from None
+
+    async def personal_provider(self, ident, principal, *, version=None):
+        await self.personal_authorize(principal)
+        with Session(self.store.engine) as session:
+            profile = session.get(PersonalModel, ident)
+        if not profile or profile.owner_sub != principal['sub']:
+            raise JobError('forbidden')
+        if not profile.active or (version is not None and profile.version != version):
+            raise JobError('personal_model_revoked')
+        provider = self.personal_factory(profile)
+        await provider.validate_model()
+        # Speech validate_model checks the native key cap itself.
+        if profile.kind == 'image':
+            await validate_personal_key(provider)
+        return profile, provider
+
+    async def save_personal(self, body, principal, ident=None):
+        await self.personal_authorize(principal)
+        if ident:
+            with Session(self.store.engine) as session:
+                existing = session.get(PersonalModel, ident)
+                if not existing or existing.owner_sub != principal['sub']:
+                    raise JobError('forbidden')
+        if any(hmac.compare_digest(body.api_key.get_secret_value(), value) for value in (os.environ.get('OPENROUTER_API_KEY', ''),) if value):
+            raise JobError('operator_key_forbidden')
+        profile = PersonalModel(owner_sub=principal['sub'], kind=body.kind, model=body.model,
+            ciphertext=self.cipher.encrypt(body.api_key.get_secret_value().encode()).decode(), budget_usd=str(body.budget_usd))
+        provider = self.personal_factory(profile)
+        await provider.validate_model()
+        if profile.kind == 'image':
+            await validate_personal_key(provider)
+        await self.personal_authorize(principal)
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            if ident:
+                existing = session.get(PersonalModel, ident)
+                if not existing or existing.owner_sub != principal['sub']:
+                    raise JobError('forbidden')
+                profile.id = ident
+                profile.version = existing.version + 1
+                # Replace under the same id so old reservations remain accounted.
+                for key in ('kind', 'model', 'ciphertext', 'budget_usd', 'version', 'active'):
+                    setattr(existing, key, getattr(profile, key))
+                profile = existing
+            session.add(profile)
+            session.commit()
+            session.refresh(profile)
+            return personal_view(profile)
+
+    async def delete_personal(self, ident, principal):
+        await self.personal_authorize(principal)
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            profile = session.get(PersonalModel, ident)
+            if not profile or profile.owner_sub != principal['sub']:
+                raise JobError('forbidden')
+            profile.active = False
+            profile.version += 1
+            profile.ciphertext = ''
+            session.add(profile)
+            session.commit()
+            return {'id': ident, 'active': False}
 
     async def authorize(self, principal, campaign, *, submitting=False):
         if submitting and "media:generate" not in principal.get("scope", []):
@@ -155,6 +253,9 @@ class JobQueue:
         return {"campaign_ref": campaign, "responsible_sub": policy.responsible_sub if policy else None,
                 "image_model": policy.image_model if policy else None,
                 "effective_image_model": (policy.image_model if policy else None) or default,
+                "speech_model": policy.speech_model if policy else None,
+                "effective_speech_model": (policy.speech_model if policy else None) or getattr(self.providers, "default_speech_model", None),
+                "approved_speech_models": list(getattr(self.providers, "speech_models", ())),
                 "approved_image_models": list(getattr(self.providers, "image_models", ())),
                 "best_effort": True}
 
@@ -190,6 +291,8 @@ class JobQueue:
                 await self.authorize(target, campaign)
         if "image_model" in patch.model_fields_set and patch.image_model is not None:
             await self.approved_image_provider(patch.image_model, verify_free=True)
+        if "speech_model" in patch.model_fields_set and patch.speech_model is not None:
+            await self.approved_speech_provider(patch.speech_model, verify_free=True)
         # Catalogue I/O can outlive current membership. Refresh both identities,
         # with the actor last, before the short transaction without await points.
         if target is not None:
@@ -207,9 +310,35 @@ class JobQueue:
             session.commit()
         return self.policy_view(campaign)
 
+    async def approved_speech_provider(self, model, *, verify_free=False):
+        from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
+        from rpg_media.providers.registry import speech_provider_key
+        provider = self.providers.get(speech_provider_key(model))
+        if model not in getattr(self.providers, 'speech_models', ()):
+            raise JobError('model_not_approved')
+        if not isinstance(provider, OpenRouterSpeechProvider) or provider.model != model:
+            raise JobError('provider_unavailable')
+        if verify_free:
+            await provider.validate_model()
+        return provider
+
     async def resolve_generation(self, generation):
-        if generation.image is None:
+        if generation.personal_model_id:
             return generation
+        if generation.image is None:
+            from rpg_media.providers.speech import FakeSpeechProvider
+            from rpg_media.providers.registry import speech_provider_key
+            provider = self.providers.get(generation.provider)
+            if isinstance(provider, FakeSpeechProvider) and generation.model is None:
+                return generation
+            if generation.provider != 'openrouter-speech':
+                raise JobError('provider_unavailable' if provider is None else 'model_not_approved')
+            policy = self.image_policy(generation.campaign_ref)
+            model = generation.model or (policy.speech_model if policy else None) or getattr(self.providers, 'default_speech_model', None)
+            if model is None:
+                raise JobError('provider_unavailable')
+            await self.approved_speech_provider(model)
+            return generation.model_copy(update={'provider': speech_provider_key(model), 'model': model})
         provider = self.providers.get(generation.provider)
         if isinstance(provider, FakeImageProvider) and generation.model is None:
             return generation
@@ -222,8 +351,8 @@ class JobQueue:
         await self.approved_image_provider(model)
         return generation.model_copy(update={"provider": image_provider_key(model), "model": model})
 
-    def prepared(self, generation: Generation, principal):
-        provider = self.providers.get(generation.provider)
+    def prepared(self, generation: Generation, principal, personal_provider=None):
+        provider = personal_provider or self.providers.get(generation.provider)
         if provider is None:
             raise JobError("provider_unavailable")
         if generation.image is not None:
@@ -253,13 +382,24 @@ class JobQueue:
             "provider_version": provider.config_version, "provenance": generation.provenance,
             "owner_sub": principal["sub"],
         }
+        if generation.personal_model_id:
+            payload["personal_model_id"] = generation.personal_model_id
+            payload["personal_version"] = personal_provider.config_version
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
         return provider, requests, payload, fingerprint
 
     async def submit(self, generation: Generation, principal: dict) -> Job:
         await self.authorize(principal, generation.campaign_ref, submitting=True)
         generation = await self.resolve_generation(generation)
-        provider, requests, payload, fingerprint = self.prepared(generation, principal)
+        personal = None
+        if generation.personal_model_id:
+            personal, provider = await self.personal_provider(generation.personal_model_id, principal)
+            if personal.kind != ('image' if generation.image else 'speech'):
+                raise JobError('unsupported_operation')
+            generation = generation.model_copy(update={'provider': 'personal-openrouter', 'model': personal.model})
+        else:
+            provider = None
+        provider, requests, payload, fingerprint = self.prepared(generation, principal, provider)
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
         payload["identity"] = identity
@@ -268,7 +408,18 @@ class JobQueue:
             existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
             if existing:
                 return existing
-            reserve = sum(self.limits.euros(provider.cost_upper_bound(request), "USD") for request in requests)
+            reserve = 0 if personal else sum(self.limits.euros(provider.cost_upper_bound(request), "USD") for request in requests)
+            personal_remaining = None
+            if personal:
+                profile = session.get(PersonalModel, personal.id)
+                if not profile.active or profile.version != personal.version:
+                    raise JobError('personal_model_revoked')
+                records = session.exec(select(PersonalReservation).where(PersonalReservation.profile_id == personal.id)).all()
+                if any(record.status == 'reserved' for record in records):
+                    raise JobError('personal_budget_reserved')
+                personal_remaining = Decimal(profile.budget_usd) - sum(Decimal(record.actual_usd or '0') for record in records)
+                if personal_remaining <= 0:
+                    raise JobError('personal_budget_exceeded')
             since = datetime.now(timezone.utc)-timedelta(days=1)
             user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==principal["sub"], Job.created_at>=since)).one()
             if user_count >= self.limits.user_per_day:
@@ -285,6 +436,8 @@ class JobQueue:
             session.add(job)
             session.flush()
             session.add(BudgetReservation(job_id=job.id, estimated_eur_micros=reserve))
+            if personal:
+                session.add(PersonalReservation(job_id=job.id, profile_id=personal.id, reserved_usd=str(personal_remaining)))
             session.commit()
             session.refresh(job)
             return job
@@ -329,7 +482,14 @@ class JobQueue:
             session.refresh(job)
             return job
 
-    def finish(self, ident, *, assets=None, error=None, actual=None, release=False):
+    def record_personal(self, ident, amount):
+        with Session(self.store.engine) as session:
+            reservation = session.get(PersonalReservation, ident)
+            reservation.actual_usd = str(amount)
+            session.add(reservation)
+            session.commit()
+
+    def finish(self, ident, *, assets=None, error=None, actual=None, release=False, personal_actual=None):
         with Session(self.store.engine) as session:
             job=session.get(Job,ident)
             reservation=session.get(BudgetReservation,ident)
@@ -343,6 +503,15 @@ class JobQueue:
             elif release:
                 reservation.actual_eur_micros=0
                 reservation.status="settled"
+            personal = session.get(PersonalReservation, ident)
+            if personal is not None:
+                if personal_actual is not None:
+                    personal.actual_usd = str(personal_actual)
+                    personal.status = 'settled'
+                elif release:
+                    personal.actual_usd = '0'
+                    personal.status = 'settled'
+                session.add(personal)
             session.add(job)
             session.add(reservation)
             session.commit()
@@ -353,19 +522,31 @@ class JobQueue:
             return False
         sent=False
         actual=None
+        personal_actual=None
+        known_actual=0
+        personal=False
         try:
             payload=job.request
             await self.authorize(payload["identity"], job.campaign_ref)
-            provider=self.providers.get(payload["provider"])
+            personal = payload.get('personal_model_id')
+            if personal:
+                profile, provider = await self.personal_provider(personal, payload['identity'], version=payload['personal_version'])
+                with Session(self.store.engine) as session:
+                    personal_reserved = Decimal(session.get(PersonalReservation, job.id).reserved_usd)
+            else:
+                provider=self.providers.get(payload["provider"])
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
             speech=payload.get("kind")=="speech"
-            if not speech and not isinstance(provider, FakeImageProvider):
+            if not personal and speech:
+                if not isinstance(provider, FakeSpeechProvider):
+                    await self.approved_speech_provider(payload["model"])
+            if not personal and not speech and not isinstance(provider, FakeImageProvider):
                 if payload["model"] not in getattr(self.providers, "image_models", ()) or not isinstance(provider, OpenRouterImageProvider):
                     raise JobError("model_not_approved")
             requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
                       else [ImageRequest.model_validate(payload["image"])])
-            segment_bounds=[self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests]
+            segment_bounds=[0 if personal else self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests]
             current_bound=sum(segment_bounds)
             with Session(self.store.engine) as session:
                 reserved=session.get(BudgetReservation,job.id).estimated_eur_micros
@@ -379,13 +560,47 @@ class JobQueue:
             known_actual=0
             for index,request in enumerate(requests):
                 await self.authorize(payload["identity"],job.campaign_ref)
-                sent=True
+                if personal:
+                    profile, provider = await self.personal_provider(personal, payload['identity'], version=payload['personal_version'])
+                    if known_actual >= personal_reserved:
+                        raise JobError('personal_budget_exceeded')
+                if personal:
+                    async def check_before_send():
+                        nonlocal sent, personal_actual
+                        await self.authorize(payload['identity'], job.campaign_ref)
+                        await self.personal_authorize(payload['identity'])
+                        with Session(self.store.engine) as session:
+                            current_profile = session.get(PersonalModel, personal)
+                            if not current_profile.active or current_profile.version != payload['personal_version']:
+                                raise JobError('personal_model_revoked')
+                        sent=True
+                        personal_actual=None
+                    async def before_send():
+                        try:
+                            await check_before_send()
+                        except JobError as exc:
+                            raise ProviderError(exc.code) from None
+                    provider.before_send = before_send
+                if not personal:
+                    sent=True
                 actual=None
                 result=await provider.generate(request)
-                segment_actual=self.limits.euros(result.cost_amount,result.cost_currency)
-                known_actual+=segment_actual
-                actual=known_actual
-                if segment_actual > segment_bounds[index] or actual > reserved or result.provider!=provider.name or result.model!=provider.model:
+                if personal:
+                    if result.cost_currency != 'USD' or result.cost_amount is None or not result.cost_amount.is_finite() or result.cost_amount < 0:
+                        raise JobError('cost_unknown')
+                    known_actual += result.cost_amount
+                    personal_actual = known_actual
+                    self.record_personal(job.id, known_actual)
+                    actual = 0
+                    if known_actual > personal_reserved:
+                        raise JobError('personal_budget_exceeded')
+                    segment_actual = 0
+                else:
+                    segment_actual=self.limits.euros(result.cost_amount,result.cost_currency)
+                if not personal:
+                    known_actual+=segment_actual
+                    actual=known_actual
+                if segment_actual > segment_bounds[index] or (not personal and actual > reserved) or result.provider!=provider.name or result.model!=provider.model:
                     raise JobError("provider_contract_violation")
                 parameters={"provider_config_version":provider.config_version, "style":payload["style"],
                             "request":request.model_dump(mode="json")}
@@ -398,15 +613,21 @@ class JobQueue:
                     cost_amount=result.cost_amount, cost_currency=result.cost_currency, provenance=payload["provenance"],
                     generation_parameters=parameters)))
             assets=await asyncio.to_thread(self.store.create_many,entries)
-            await asyncio.to_thread(self.finish,job.id,assets=assets,actual=actual)
+            await asyncio.to_thread(self.finish,job.id,assets=assets,actual=actual,personal_actual=personal_actual)
         except asyncio.CancelledError:
             # No automatic replay of an interrupted, possibly billable call.
-            await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual)
+            await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual,personal_actual=personal_actual)
             raise
         except (JobError,ProviderError) as exc:
-            await asyncio.to_thread(self.finish,job.id,error=exc.code,release=not sent,actual=actual)
+            charge = getattr(exc, 'known_cost_usd', getattr(exc, 'cost_amount', None))
+            if personal and isinstance(charge, Decimal) and charge.is_finite() and charge >= 0:
+                known_actual += charge
+                personal_actual = known_actual
+                actual = 0
+                self.record_personal(job.id, known_actual)
+            await asyncio.to_thread(self.finish,job.id,error=exc.code,release=not sent,actual=actual,personal_actual=personal_actual)
         except Exception:
-            await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual)
+            await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual,personal_actual=personal_actual)
         return True
 
     def recover(self):

@@ -40,3 +40,5 @@ du contrôle hub. Aucune exemption d'autorisation ou de budget pour les agents.
 même core que les GET/PATCH REST ; scopes `media:read`/`media:generate`,
 `campaign_ref` et corps `image_model`/`responsible_sub`. Voir
 [politique campagne](campaign-policy.md) pour délégation et refus sûr.
+
+Modèles personnels images/voix : [association OpenRouter](personal-models.md), choix `personal_model_id` explicite, propriétaire humain seulement, facturation par le fournisseur au compte utilisateur. Défauts gratuits inchangés ; aucune garantie bancaire sur le plafond fournisseur.

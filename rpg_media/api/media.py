@@ -10,6 +10,7 @@ from sqlmodel import Session
 from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
+from rpg_media.core.personal import PersonalInput
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
@@ -25,7 +26,7 @@ class ImageGeneration(Generation):
 class SpeechGeneration(Generation):
     speech: SpeechRequest
     image: None = None
-    provider: str = Field(default="openai-speech",min_length=1,max_length=100)
+    provider: str = Field(default="openrouter-speech",min_length=1,max_length=100)
 
 
 def campaign_reference(campaign_id):
@@ -55,6 +56,8 @@ def job_view(job,queue):
             "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
             "provider":job.request['provider_name'],"model":job.request['model'],
             "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"}}
+    if job.request.get("personal_model_id"):
+        result["cost_estimate"] = {"amount": None, "currency": "USD", "basis": "unknown"}
     if job.request.get('kind')=='speech':
         result['segments']=[{'index':index,'text':segment['text'],'asset_id':asset_id,
                             'url':f"/api/v1/assets/{asset_id.removeprefix('asset/')}/file"}
@@ -74,6 +77,26 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    @app.get('/api/v1/personal-models')
+    async def personal_list(response:Response,principal=Depends(read_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await queue.list_personal(principal)
+
+    @app.post('/api/v1/personal-models',status_code=201)
+    async def personal_create(body:PersonalInput,response:Response,principal=Depends(generate_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await queue.save_personal(body,principal)
+
+    @app.put('/api/v1/personal-models/{ident}')
+    async def personal_update(ident:UUID,body:PersonalInput,response:Response,principal=Depends(generate_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await queue.save_personal(body,principal,str(ident))
+
+    @app.delete('/api/v1/personal-models/{ident}')
+    async def personal_delete(ident:UUID,response:Response,principal=Depends(generate_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await queue.delete_personal(str(ident),principal)
+
     @app.get('/api/v1/campaigns/{campaign_id}/media-policy')
     async def get_policy(campaign_id:str,response:Response,principal=Depends(read_principal)):
         campaign=campaign_reference(campaign_id)

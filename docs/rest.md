@@ -17,7 +17,7 @@ ne peut choisir qu’un modèle de cette liste. Exemple de corps :
 
 `POST /api/v1/speech` exige `media:generate` et un objet `speech` avec text,
 lang, voice_id, character_ref éventuel et format. Provider par défaut
-`openai-speech`, avec format `mp3` et voix `alloy` par défaut. Exemple minimal :
+`openrouter-speech`, avec format `mp3` et voix `alloy` par défaut. Exemple minimal :
 
 ```json
 {"speech":{"text":"Bonjour.","lang":"fr"},"campaign_ref":"campaign/demo"}
@@ -84,9 +84,13 @@ réelles : `openrouter-image`, clé `OPENROUTER_API_KEY`, liste CSV obligatoire
 (optionnel, premier de la liste sinon). Toute autre sélection réelle est refusée.
 Les adaptateurs openai-image/gemini-image restent présents si configurés pour
 compatibilité, mais ne sont pas autorisés par la politique image gratuite.
-openai-speech reste activé avec OPENAI_API_KEY (MEDIA_OPENAI_SPEECH_MODEL,
-tts-1 par défaut). Les règles de coût continuent de refuser toute borne inconnue.
+openrouter-speech exige OPENROUTER_API_KEY et MEDIA_OPENROUTER_FREE_SPEECH_MODELS,
+avec MEDIA_OPENROUTER_SPEECH_MODEL optionnel. Le catalogue doit publier la sortie speech
+et tous les prix à zéro ; la clé doit avoir une limite native zéro. Coût réel contrôlé
+via reçu de génération. Liste vide = voix réelles indisponibles, aucun repli payant.
 
 `GET /api/v1/campaigns/{id}/media-policy` exige `media:read` et une appartenance
 actuelle. `PATCH` exige `media:generate` et un MJ humain courant ou le joueur
 responsable. Corps et règles : [politique campagne](campaign-policy.md).
+
+Modèles personnels images/voix : [association OpenRouter](personal-models.md), choix `personal_model_id` explicite, propriétaire humain seulement, facturation par le fournisseur au compte utilisateur. Défauts gratuits inchangés ; aucune garantie bancaire sur le plafond fournisseur.

@@ -53,3 +53,5 @@ class CampaignMediaPolicy(SQLModel, table=True):
     campaign_ref: str = Field(primary_key=True)
     responsible_sub: str | None = None
     image_model: str | None = None
+
+    speech_model: str | None = None

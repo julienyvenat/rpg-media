@@ -16,10 +16,11 @@ from pydantic import Field, ValidationError
 from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, job_view, styles_view
 from rpg_media.core.identity import require_scope
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
+from rpg_media.core.personal import PersonalInput
 from rpg_media.core.observability import LOGGER
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy'}
+TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -69,7 +70,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
                 await queue.stop()
                 store.close()
 
-    server = MCPServer('rpg-media', instructions='Générer uniquement quand le MJ a besoin d’un média. Images approuvées gratuites, disponibilité et délai best effort, aucun repli payant ; coûts inconnus refusés. Les fournisseurs fake produisent des fixtures, pas une narration.',lifespan=lifespan,middleware=[normalize_tool_errors])
+    server = MCPServer('rpg-media', instructions='Générer uniquement quand le MJ a besoin d’un média. Images et voix approuvées gratuites, disponibilité et délai best effort, aucun repli payant ; coûts inconnus refusés. Les fournisseurs fake produisent des fixtures, pas une narration.',lifespan=lifespan,middleware=[normalize_tool_errors])
 
     def http_request(ctx):
         try:
@@ -113,8 +114,8 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
                 code={401:'unauthorized',403:'forbidden',404:'not_found'}.get(exc.status_code,'validation_error')
             elif isinstance(exc,(JobError,ProviderError)):
                 reason=exc.code
-                code=('forbidden' if reason=='forbidden' else 'service_unavailable' if reason in ('hub_unavailable','provider_unavailable')
-                      else 'rate_limited' if reason in ('budget_exceeded','user_quota_exceeded','campaign_quota_exceeded') else 'validation_error')
+                code=('forbidden' if reason=='forbidden' else 'service_unavailable' if reason in ('hub_unavailable','provider_unavailable','personal_models_disabled')
+                      else 'rate_limited' if reason in ('budget_exceeded','user_quota_exceeded','campaign_quota_exceeded','personal_budget_exceeded','personal_budget_reserved') else 'validation_error')
                 details=[{'code':reason}]
             else:
                 code='validation_error' if isinstance(exc,(ValidationError,ValueError)) else 'internal_error'
@@ -130,14 +131,14 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return {'service':'rpg-media','version':'0.1.0'}
         return await invoke(ctx,'service_info',operation)
 
-    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images ; défaut campagne puis opérateur, modèles approuvés OpenRouter. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
+    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images ; défaut campagne puis opérateur, modèles approuvés OpenRouter ; personal_model_id sélectionne explicitement votre compte fournisseur. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, disponibilité best effort. fake-image est une fixture.')
     async def generate_image(body:ImageGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))
             return job_view(job,queue)
         return await invoke(ctx,'generate_image',operation)
 
-    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech ; défaut openai-speech et MP3. Segmentation et budget réservés avant appel ; coût inconnu refusé. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
+    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech ; défaut openrouter-speech et MP3. Segmentation et budget réservés avant appel ; coût personnel comptabilisé sur reçus USD, sinon gratuit. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
     async def generate_speech(body:SpeechGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))
@@ -182,5 +183,29 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
         async def operation():
             return await queue.patch_policy(campaign_ref,body,principal(ctx,'media:generate'))
         return await invoke(ctx,'update_campaign_media_policy',operation)
+
+    @server.tool(description='Lister uniquement vos associations OpenRouter personnelles, sans clé. Le fournisseur facture votre compte ; choix explicite à chaque génération.')
+    async def list_personal_models(ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.list_personal(principal(ctx,'media:read'))
+        return await invoke(ctx,'list_personal_models',operation)
+
+    @server.tool(description='Associer votre clé OpenRouter avec limite native positive et budget USD explicite. Clé chiffrée ; aucun usage automatique ou partage MJ.')
+    async def create_personal_model(body:PersonalInput,ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.save_personal(body,principal(ctx,'media:generate'))
+        return await invoke(ctx,'create_personal_model',operation)
+
+    @server.tool(description='Remplacer votre association et renouveler sa clé ; les jobs de version précédente sont révoqués.')
+    async def update_personal_model(ident:UUID,body:PersonalInput,ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.save_personal(body,principal(ctx,'media:generate'),str(ident))
+        return await invoke(ctx,'update_personal_model',operation)
+
+    @server.tool(description='Désactiver votre association personnelle et effacer sa clé chiffrée ; aucune suppression des dépenses comptabilisées.')
+    async def delete_personal_model(ident:UUID,ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.delete_personal(str(ident),principal(ctx,'media:generate'))
+        return await invoke(ctx,'delete_personal_model',operation)
 
     return server

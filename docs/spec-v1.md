@@ -263,3 +263,5 @@ ni de délai ; modèle figé au job et preuve de prix nuls au catalogue courant
 avant génération. REST et MCP partagent la politique et les contrôles hub.
 Voir [contrat détaillé](campaign-policy.md). La voix reste dans son périmètre
 antérieur en attendant une décision spécifique.
+
+Modèles personnels images/voix : [association OpenRouter](personal-models.md), choix `personal_model_id` explicite, propriétaire humain seulement, facturation par le fournisseur au compte utilisateur. Défauts gratuits inchangés ; aucune garantie bancaire sur le plafond fournisseur.

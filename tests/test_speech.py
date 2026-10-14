@@ -160,7 +160,7 @@ def test_openai_binary_request_mock_only_and_unknown_cost(queue):
     assert body=={"model":"tts-1","input":"Bonjour","voice":"alloy","response_format":"mp3","speed":1.0}
     assert "SUPER_SECRET" not in str(sent[0].url)
     queue.providers={"fake":provider}
-    with pytest.raises(JobError,match="cost_unknown"):
+    with pytest.raises(JobError,match="model_not_approved"):
         run(queue.submit(generation(),identity()))
     assert len(sent)==1
 

@@ -20,13 +20,13 @@ les campagnes ; personnage sans affectation = voice_not_found. Le client
 configurera ces affectations dans le service métier ; aucune écriture à
 characters/codex n'est effectuée à cette étape.
 
-`Generation` accepte exactement image ou speech. `JobQueue` partage
-appartenance hub, cache isolé, quotas, borne garantie et plafond global.
-Toutes les tranches sont réservées avant le premier appel. OpenAI ne fournit
-pas de coût réel dans son résultat binaire : borne inconnue, le worker le
-refuse même sous plafond positif. Activer une génération payante exige une
-borne réellement garantie et une réconciliation connue ; aucune estimation
-n'est présentée comme facture. Budget zéro reste le défaut.
+`Generation` accepte exactement image ou speech. Par défaut `openrouter-speech`
+et MP3, modèle campagne `speech_model` puis défaut opérateur dans la liste gratuite
+approuvée. Catalogue sortie speech et prix zéro, clé native limite zéro, reçu USD zéro
+obligatoires. Aucune facturation/repli payant pour la plateforme.
+L'ancien adaptateur OpenAI reste testable directement, sans sélection en production.
+L'[option personnelle](personal-models.md) réserve un budget USD distinct et contrôle
+les reçus réels, sans présenter le plafond fournisseur comme garantie bancaire.
 
 Les textes longs sont découpés au dernier point de phrase disponible, puis
 à un espace, et enfin à la limite de caractères si un mot est trop long.

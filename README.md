@@ -29,3 +29,7 @@ python3.10 -m venv .venv
 .venv/bin/rpg-media serve      # http://127.0.0.1:8000 : /healthz, /api/docs, /mcp
 .venv/bin/rpg-media mcp        # MCP en stdio
 ```
+
+Images et voix : défaut OpenRouter gratuit approuvé, best effort, aucun repli payant. Les listes `MEDIA_OPENROUTER_FREE_IMAGE_MODELS` et `MEDIA_OPENROUTER_FREE_SPEECH_MODELS` vides désactivent les modèles réels concernés. Les campagnes peuvent choisir `image_model` et `speech_model` parmi ces listes.
+
+[Option personnelle OpenRouter](docs/personal-models.md) : clé et financement du compte fournisseur par l'utilisateur, sélection explicite `personal_model_id`, stockage chiffré et comptabilisation USD séparée. Cette option n'engage aucun budget de la plateforme.

@@ -37,8 +37,9 @@ class AssetPage(BaseModel):
 
 
 class CostEstimate(BaseModel):
-    amount: str
-    currency: Literal['EUR']
+    amount: str | None
+    currency: Literal['EUR','USD']
+    basis: str | None = None
 
 
 class AudioSegment(BaseModel):

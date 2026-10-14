@@ -160,7 +160,7 @@ class RemoteImageProvider(ImageProvider):
                         output.extend(chunk)
                         if len(output) > self.max_bytes*2:
                             raise ProviderError("provider_response_too_large")
-            return json.loads(output)
+            return json.loads(output, parse_float=Decimal)
         except ProviderError:
             raise
         except Exception:

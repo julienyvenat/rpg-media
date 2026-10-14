@@ -105,7 +105,7 @@ def test_stdio_real_protocol_and_safe_unique_invocation_logs(tmp_path):
                 async with ClientSession(reader,writer) as session:
                     await session.initialize()
                     tools=await session.list_tools()
-                    assert {t.name for t in tools.tools}=={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy'}
+                    assert {t.name for t in tools.tools}=={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
                     assert not (await session.call_tool('service_info',{})).is_error
                     failed=await session.call_tool('list_styles',{})
                     assert failed.is_error and failed.structured_content['error']['code']=='unauthorized'
@@ -186,15 +186,15 @@ def test_configured_default_openai_mp3_refused_for_unknown_cost_rest_mcp(rest, m
     providers=configured_providers()
     def forbidden(request):
         pytest.fail('Unknown billing must refuse before HTTP')
-    providers['openai-speech'].transport=httpx.MockTransport(forbidden)
+    assert 'openai-speech' not in providers
     client.app.state.queue.providers=providers
     body={'speech':{'text':'Bonjour.'},'campaign_ref':'campaign/alpha'}
     auth=headers(key,scope='media:generate')
     response=client.post('/api/v1/speech',json=body,headers=auth)
     result=tool(client,'generate_speech',{'body':body},auth)
-    assert response.status_code==422 and result['isError']
+    assert response.status_code==503 and result['isError']
     assert response.json()['error']==result['structuredContent']['error']
-    assert response.json()['error']['details']==[{'code':'cost_unknown'}]
+    assert response.json()['error']['details']==[{'code':'provider_unavailable'}]
 
 
 def test_explicit_fake_speech_mp3_refused_equally_rest_mcp(rest):

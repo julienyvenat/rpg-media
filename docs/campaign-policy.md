@@ -53,3 +53,5 @@ mais aucun délai global de réussite n’est garanti. Aucun retry automatique.
 Le coût facturé retourné doit être vérifiable et nul avant publication.
 La voix conserve son contrat existant ; la politique campagne image ne change
 ni ses modèles ni sa comptabilisation.
+
+La même politique inclut `speech_model`, `effective_speech_model` et `approved_speech_models`. `speech_model: null` restaure le défaut vocal opérateur. Même MJ/responsable, scopes et Hub ; le modèle choisi est figé dans le job et revérifié par le worker. Migration additive de la table existante.

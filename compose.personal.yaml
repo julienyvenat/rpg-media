@@ -1,0 +1,12 @@
+# Option BYOK uniquement : préparer le fichier maître privé avant lancement.
+services:
+  media:
+    environment:
+      MEDIA_CREDENTIAL_KEY_FILE: /run/media-credentials/master.key
+    volumes:
+      - type: bind
+        source: ${MEDIA_CREDENTIAL_KEY_DIRECTORY:-./.local/media-credentials}
+        target: /run/media-credentials
+        read_only: true
+        bind:
+          create_host_path: false
