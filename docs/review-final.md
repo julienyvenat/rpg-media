@@ -1,164 +1,56 @@
-# Revue indépendante finale — 2026-10-13
+# Revue indépendante finale — 2026-10-14
 
-Verdict : **FAIL sur la définition de fini** ; aucun PASS global ni déploiement
-validé. Base auditée : commit `3ba82c4`, arbre Git propre avant revue. Revue
-Architecte indépendante du coder ; aucun code corrigé pendant cet audit.
+**Verdict global du service : PASS sur `ca17921`.** Aucun défaut bloquant restant identifié. Code commité et arbre propre avant revue ; reviewer Architecte indépendant du développement, sans correction du code métier. Docker final build/runtime local PASS. Aucun déploiement ni appel fournisseur réel effectué.
 
-## R1 — P1 — Aucune synthèse réelle accessible dans l'application
+Décisions Julien appliquées : gratuit best effort pour images **et voix**, défaut par campagne confié au MJ ou à un joueur responsable ; modèles payants personnels facultatifs financés sur les comptes des utilisateurs, via leurs clés OpenRouter, sans refacturation plateforme.
 
-`SpeechProvider.cost_upper_bound` retourne toujours `None`
-(`rpg_media/providers/speech.py:92`), sans surcharge dans OpenAI. OpenAI
-retourne aussi un coût inconnu (`:167`). OpenAI image et Gemini présentent
-le même blocage (`rpg_media/providers/images.py:260`, `:277`).
-`JobQueue.submit` exige une borne connue avant de créer le job.
+## Définition de fini
 
-Reproduction exécutée sans réseau : base temporaire, membership MJ simulé,
-budget 100 EUR, conversion USD/EUR 1, transports MockTransport interdisant
-toute requête. Soumettre un portrait OpenAI, un portrait Gemini puis une
-voix OpenAI renvoie respectivement `cost_unknown`, `cost_unknown`,
-`cost_unknown` ; **zéro appel réseau**. Une clé et un budget positif ne
-permettent donc pas d'activer ces fournisseurs. Fake speech produit une
-tonalité, jamais une narration.
-
-Le refus est sûr et explicitement documenté dans `docs/jobs.md` et
-`docs/speech.md`, mais l'objectif exige la génération de voix et au moins
-deux fournisseurs derrière une interface commune. Les tests directs des
-adaptateurs avec réponses simulées ne prouvent pas leur utilisation via les
-jobs REST/MCP. Le test `test_openai_binary_request_mock_only_and_unknown_cost`
-confirme même le refus systématique de l'application.
-
-Correction attendue : fournir une voie d'activation avec borne réellement
-garantie et comptabilisation vérifiable, testée à travers les jobs et
-façades, sans affaiblir le refus des coûts inconnus. Si aucun contrat de
-facturation sûr n'est disponible, soumettre explicitement à Julien une
-réduction du périmètre ; ne pas déclarer l'objectif actuel terminé.
-
-## R2 — P2 — Fournisseurs factices sélectionnés implicitement en production — corrigé
-
-`rpg_media/api/media.py:23` et `:29` choisissent toujours `fake-image` et
-`fake-speech` lorsque le client omet provider. Aucune clé/modèle réel ne
-change ce défaut ; la spec demande OpenRouter par défaut sous budget nul.
-Le registre installe systématiquement les fixtures.
-
-Reproduction exécutée : `ImageGeneration(image={type: portrait, prompt:
-portrait, width: 1024, height: 1024})` choisit fake-image. La génération
-réussie produit une image unie déterministe. `SpeechGeneration(speech={text:
-Bonjour.})` choisit fake-speech avec format mp3, tandis que fake-speech
-accepte seulement wav : `validate_format` renvoie `unsupported_format`.
-
-Correction attendue : défaut réel configurable ou provider requis,
-fournisseurs factices explicitement sélectionnés pour les tests et modes
-autorisés ; aligner les formats par défaut sans substitution silencieuse.
-Ajouter une preuve de comportement identique REST/MCP avec configuration
-de production.
-
-Re-revue indépendante ciblée du commit `b659ccc` : **PASS R2**. Les modèles
-partagés REST/MCP sélectionnent désormais `openrouter-image` et
-`openai-speech`, conservant MP3 pour la voix. Une configuration absente
-produit `provider_unavailable` sans repli factice ; les fixtures exigent un
-choix explicite. Les descriptions et exemples concordent avec ces défauts.
-Cinq cas ajoutés couvrent les deux fournisseurs absents, la génération
-OpenRouter simulée avec cache REST/MCP partagé, le refus OpenAI avant HTTP
-si coût inconnu et le refus MP3 explicite de fake-speech. Audit du diff et
-des assertions : aucun défaut bloquant R2.
-
-Preuve runtime transmise par root sur ce commit : **86 passed in 18.92s**
-hors sandbox. La relance indépendante ciblée a bloqué dans TestClient sous
-sandbox ; la demande d'exécution hors sandbox a été interrompue. Cette
-re-revue n'ajoute donc pas de nouvelle preuve runtime indépendante. À cette
-date, R1 et Docker restaient ouverts ; le verdict global FAIL était maintenu.
-
-## Docker 08 — validation et revue du 2026-10-14
-
-Accès au moteur rétabli par un shell `sg docker`, moteur 29.4.0. Build réussi
-et script commité `scripts/docker-smoke.py` exécuté : Compose et override
-validés syntaxiquement, santé HTTP 200, OpenAPI, accès anonyme HTTP 401,
-UID 10001, rootfs readonly, volume conservé après restart et HEALTHCHECK
-`healthy`. Seuls le conteneur et le volume temporaires dédiés ont été nettoyés.
-Image : `sha256:17a4ddf0d177c649c604e2be35e755723530396d226dfad3e567df89b69b8b4b`.
-
-Revue indépendante du commit `947b45f` : **PASS 08** sur l'audit statique et
-les preuves runtime du coder. La relance du reviewer a été interrompue au
-contrôle d'approbation et n'est pas revendiquée comme preuve indépendante.
-Le déploiement Traefik/NAS, l'identité hub réelle et les fournisseurs distants
-restent hors périmètre de cette validation. Détails : [Docker](docker.md).
-
-## Vérifications et limites
-
-| Point | Preuve / résultat |
+| Critère | Vérification et résultat |
 | --- | --- |
-| Travail commité avant revue | Git propre, HEAD 3ba82c4 ; tâches 01–07 done et revues PASS consignées |
-| Stockage, sécurité JWT/scopes, isolation, fichiers privés | Audit statique et suite storage/REST/MCP PASS |
-| Jobs, déduplication, quotas, budget nul, interruption, coût réel connu | Audit statique et tests jobs/speech PASS ; refus sûr des coûts inconnus |
-| Provenance/cache | Empreinte inclut portée propriétaire/campagne et provenance ; tests PASS |
-| REST/MCP | Façades communes, HTTP/stdio et contrôles token-file ; suite PASS |
-| Images multi-fournisseur et voix réelle via application | R1 ; adaptateurs simulés seulement pour fournisseurs payants |
-| Docker | Build/runtime local PASS, commit 947b45f et revue indépendante 08 PASS ; droits appliqués via sg docker |
-| Suivi hub03 | Fichier de tests lu : vrais IdentityVerifier media production/JWKS et HubMembership ; exécution ciblée empêchée par dépendance argon2 absente dans l'environnement media |
-| Configuration de déploiement réelle | Non validée ; aucun déploiement effectué |
+| Images et voix via au moins deux fournisseurs, interface commune et factices | PASS du contrat applicatif : interfaces ImageProvider/SpeechProvider et fixtures explicites. Le test indépendant exécute des jobs de deux origines image OpenAI/Google et deux origines voix OpenAI/Mistral derrière OpenRouter, avec identifiants fictifs et réponses simulées. Les adaptateurs directs OpenAI/Gemini sont conservés mais leur sélection payante directe demeure désactivée lorsque le coût est inconnu ; ils ne sont pas comptés comme des parcours validés. Aucune prétention de toutes les clés API directes ou de générations distantes. |
+| Jobs asynchrones, cache par empreinte, quotas et plafonds configurables | PASS : jobs persistés, worker, cache propriétaire/campagne/provenance/modèle/version ; réservations atomiques, quotas utilisateur/campagne ; registres plateforme EUR et personnel USD séparés. Limite native personnelle et restant comparés au budget autorisé. Protection préalable et ledger cumulatif, aucune garantie de plafond bancaire fournisseur. |
+| Assets et métadonnées, URL stable | PASS : blobs persistés, type/univers/prompt/fournisseur/modèle/coût, URL privée stable. Segments vocaux ordonnés et aucun asset partiel publié sur échec. Montants personnels privés au propriétaire, y compris assets historiques positifs sans marqueur explicite de paiement plateforme. |
+| REST et MCP couverts | PASS : mêmes opérations core et vues, scopes, contrôles propriétaire/services, erreurs sans secret, HTTP/stdio. Suite développeur et audit statique ; tests indépendants supplémentaires sur contrats core et vues. |
+| Image Docker | PASS : build final ca17921, syntaxe Compose base/personnel/Traefik et smoke local santé/OpenAPI/401/UID/readonly/persistance/HEALTHCHECK. Preuves root, distinctes des tests reviewer. |
+| Revue finale | PASS indépendant du code, des contrats et de la définition de fini du service, avec les limites de validation explicites ci-dessous. |
 
-Commande media : `.venv/bin/python -m pytest -q -o faulthandler_timeout=20`
-→ **81 passed in 18.69s**, sans appel fournisseur réel. `git diff --check`
-→ PASS avant ajout du présent rapport.
+Le critère multi-fournisseur est prouvé par plusieurs origines sélectionnables à travers OpenRouter, suivant la décision utilisateur. Le test exécute réellement les jobs locaux de ces quatre origines simulées. Disponibilité distante best effort. Les listes de modèles approuvés sont vides par défaut : leur remplissage et les clés opérateur sont des prérequis de configuration, aucun identifiant réel inventé. Le fichier Fernet privé 0600 est facultatif et nécessaire seulement au parcours personnel.
 
-Commande intégration : `PYTHONPATH=/home/julieny/rpg-platform/rpg-hub
-.venv/bin/python -m pytest -q -rs -p no:cacheprovider
-/home/julieny/rpg-platform/rpg-hub/tests/test_identity_integration.py
--k 'actual_media or real_media_membership'` → erreur de collection,
-`ModuleNotFoundError: No module named 'argon2'`. Aucun PASS runtime hub03
-nouveau revendiqué.
+## Contrats vérifiés
 
-Le prérequis Docker 08 est satisfait. R1 reste ouvert et attend le choix de
-comptabilisation payante de Julien. Ne pas passer l'objectif en done ni
-cocher la définition de fini complète avant sa résolution.
+- Gratuit images : catalogue et prix explicitement nuls, routage sans repli payant et prix maximaux zéro. Gratuit voix : catalogue speech, tarifs connus nuls et clé native de crédit zéro avant POST /audio/speech. Texte inchangé, voix explicite, MP3 binaire ; aucun paramètre de routage chat supposé applicable au TTS.
+- Politique campagne : MJ humain ou joueur responsable courant, délégation réservée au MJ, recontrôle acteur/cible après catalogue, transaction sans nouvelle attente. Modèle figé dans le job ; worker recontrôle liste et configuration.
+- Personnel : propriétaire humain actif seul, consentement personal_model_id explicite, aucun repli automatique ; Fernet, fichier maître régulier exactement 0600, refus symlink et désactivation de cette seule option si fichier absent/invalide. Rotation/révocation invalident les anciennes versions. Migrations additives pour bases existantes.
+- Avant POST : après I/O catalogue/clé, vérification du compte personnel puis de la campagne comme dernière lecture distante, snapshot/version personnel ensuite sans attente. Même garde pour gratuit/payant ; copie du provider gratuit par job évitant les callbacks partagés.
+- Facturation : factures finales vérifiées en actual_usd, observations provisoires séparées en observed_usd, coût plateforme des jobs personnels zéro EUR. Reçu vocal vérifié par identifiant/modèle via GET /generation ; coût final conservé même sur génération incomplète/média invalide. Coût inconnu/provisoire/interruption : réservation entière conservée, aucun rejeu automatique POST. Dépassement : vrai coût enregistré, publication refusée et nouvelles générations suspendues. Les plafonds natifs peuvent être dépassés par le fournisseur après appel, comme le documente le parcours personnel.
+- Confidentialité : MJ tiers/services lisent les médias autorisés sans obtenir clé ou montant personnel. Vues REST/listes/MCP sensibles au propriétaire ; montant privé null et statut private, jamais un faux zéro connu. Erreurs, logs, jobs, empreintes et OpenAPI ne contiennent pas les credentials.
 
-## Tâche 09 — politique images par campagne, revue du 2026-10-14
+## Défauts constatés puis corrigés
 
-Base auditée : `933ac87`, puis correctif commité `fe0d1bc`.
-Verdict indépendant : **PASS pour le volet images uniquement**. La décision
-humaine est mise en œuvre : liste de modèles approuvée par Julien, prix
-vérifiés nuls, aucun repli payant, disponibilité et délai best effort. Le MJ
-humain courant ou son joueur responsable peut régler le défaut par campagne.
-La voix conserve son contrat ; la clarification de son périmètre reste sans
-réponse. Ce PASS ne clôt ni R1 globalement ni la définition de fini de 09.
+| Référence | Défaut initial | Correction et revalidation |
+| --- | --- | --- |
+| R1/P1 | Aucune voix réelle utilisable lorsque le coût des adaptateurs directs était inconnu | Clos par décisions Julien et parcours applicatifs : gratuit strict best effort, ou modèle personnel OpenRouter avec coût facturé vérifiable. Adaptateurs directs à coût inconnu toujours refusés. Jobs personnels image/voix PASS. |
+| R2/P2 | Fixtures sélectionnées implicitement | Défauts réels OpenRouter communs REST/MCP ; factices sur choix explicite seulement. Revue antérieure PASS, contrat conservé. |
+| R3/P2 | Écriture politique après exclusion pendant catalogue | Appartenances recontrôlées après I/O et délégation sous verrou ; revalidation indépendante antérieure PASS. |
+| R4/P1 | Clé native au-dessus du budget personnel autorisé acceptée | Comparaison limite native et restant en création/remplacement/préparation/génération ; refus avant POST, PASS indépendant. |
+| R5/P1 | Facture vocale connue perdue sur reçu final échoué ; réserve libérée sur coût provisoire | Coût final propagé sur erreur ; finalité distinguée, observation séparée et réservation conservée si non final ; PASS indépendant. |
+| R6/P2 | Job personnel persisté après exclusion pendant catalogue | Recontrôle campagne après préflight avant cache/réservation ; PASS indépendant. |
+| R7/P2 | Montants personnels visibles par MJ/services, y compris historiques | Vues propriétaire et masquage conservateur hors paiement plateforme explicite ; quatre cas indépendants PASS. |
+| R8/P1 | POST gratuit après exclusion pendant préflight ; ordre du dernier contrôle paid incorrect | Garde finale campagne après I/O pour gratuit/payant, snapshot personnel sans attente ; PASS indépendant gratuit et audit de l'ordre callback. |
 
-Audit ciblé : scopes et appartenance actuelle au hub, isolation des campagnes,
-délégation réservée au MJ, refus des services en modification, transaction de
-politique et recontrôle de la délégation persistée. La sélection réelle
-refuse les modèles hors liste et les adaptateurs payants ; le worker revalide
-la liste, le catalogue gratuit et les plafonds zéro. Les jobs et leur cache
-conservent le modèle sélectionné lors de la soumission, sans appel fournisseur
-dans cette soumission ; REST et MCP passent par les mêmes opérations core.
+Commits principaux : fd8fb16, 7c7cd38, 7206b32, 92f1713, 97fde89, 1de9146, 465d0a0, ca17921.
 
-### R3 — P2 — exclusion pendant l'attente du catalogue — corrigé
+## Preuves distinguées
 
-Dans `933ac87`, `JobQueue.patch_policy` vérifiait le hub avant l'attente du
-catalogue, puis écrivait sans recontrôle de l'acteur et de la cible éventuelle.
-Reproduction indépendante sans réseau : bloquer `validate_free_model` sur un
-événement, exclure le MJ dans le membership simulé, libérer l'événement.
-Résultat initial : `PATCH_SUCCEEDED_AFTER_GM_REMOVAL test/one`.
+**Reviewer indépendant** : première revue 7206b32, six reproductions adversariales FAIL révélant R4–R8, sans PASS prématuré. Sur ca17921, suite temporaire indépendante : **10 passed in 6.58s**. Tests conservés dans `tests/test_review_financing.py`, sans duplication de credentials ou fixtures : `.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_review_financing.py` → **10 passed in 6.48s**, hors sandbox, exclusivement MockTransport, clés fictives et bases temporaires. Couvre plafond natif, facture vocale échouée, exclusion pendant soumission, confidentialité MJ/service et historique, exclusion gratuite avant POST, deux origines image/voix via jobs, reçu provisoire conservant la réservation. Revue statique finale chiffrement/migrations/isolation/scopes/erreurs/vues/snapshots/registres ; git diff --check PASS.
 
-`fe0d1bc` recontrôle la cible puis l'acteur après le catalogue, immédiatement
-avant la transaction sans nouveau point d'attente ; le contrôle de la
-délégation persistée sous verrou est conservé. La même reproduction donne
-désormais `PATCH_AFTER_GM_REMOVAL forbidden POLICY_UNCHANGED True`.
+**Développeur, preuves transmises** : suite complète finale **183 passed in 44.37s** ; ciblés **106 passed in 26.77s** ; helper voix **70 PASS** ; diffcheck PASS. Ces suites ne sont pas revendiquées comme de nouvelles exécutions indépendantes du reviewer.
 
-Preuves runtime indépendantes : `.venv/bin/python -m pytest -q
-tests/test_campaign_policy.py -k 'not rest_mcp'` donne **11 passed, 1
-deselected in 4.76s** après correction ; les cas couvrent notamment exclusion
-du MJ, du joueur responsable, de la cible et hub indisponible durant le
-catalogue. Avant correction, les sept cas ciblés existants passaient, mais
-la reproduction indépendante exposait R3. Le cas TestClient REST/MCP est
-audité statiquement, sans nouvelle exécution indépendante ici.
+**Root, intégration hub/media réelle locale** : `PYTHONPATH=/home/julieny/rpg-platform/rpg-hub .venv/bin/python -m pytest -q -rs -p no:cacheprovider /home/julieny/rpg-platform/rpg-hub/tests/test_identity_integration.py -k 'actual_media or real_media_membership'` → **2 passed, 8 deselected in 6.58s**. Vrais modules media IdentityVerifier en mode production/JWKS et HubMembership, rotation/audience/refus dev, exclusion/révocation/allocation hub ; transport local simulé, aucun fournisseur facturé. Prérequis hub installés dans environnement de développement, sans modification des dépendances de production media.
 
-Preuves transmises par le développeur sur `fe0d1bc` : ciblés **33 passed**,
-suite complète hors sandbox **98 passed in 24.45s**, `git diff --check` PASS.
-Aucun fournisseur réel appelé. Cette revue ne renouvelle pas les validations
-Docker, déploiement ou intégration hub réelle.
+**Configuration production, audit statique reviewer** : Compose impose MEDIA_DEVELOPMENT=false, issuer/JWKS/origin hub.jdr.yvenat.eu, token-file via bind readonly sans création automatique ; overlay Traefik TLS websecure, backend port 8000. Configuration et intégration locale ne constituent pas un déploiement réel.
 
-Validation Docker du coder après `fe0d1bc` : reconstruction PASS et
-`sg docker -c 'python3 scripts/docker-smoke.py'` PASS (configuration,
-HTTP, UID, rootfs readonly, persistance après restart et HEALTHCHECK).
-Image : `sha256:998e0af254dff8fdf8aacc374ab57f48a0fcb5d5c3aeace58c984af601740e53`.
-Les ressources temporaires dédiées ont été nettoyées ; aucun déploiement ni
-appel réel de fournisseur.
+**Root, Docker final ca17921** : build PASS, image `sha256:9d21c95d0eb5dd922eaa116985077ed1197fa5dd1ea28b643dd72c92136e5fa9` ; syntaxe Compose base + personnel + Traefik config --quiet PASS. Smoke runtime final **PASS** : healthz 200, OpenAPI, anonyme 401, UID 10001, rootfs readonly, volume conservé après restart, HEALTHCHECK healthy. Conteneur et volume temporaires dédiés supprimés. Aucune relance indépendante Docker revendiquée ; tâche 08 préalablement validée par revue indépendante.
+
+Sources officielles du contrat agrégé : [images et catalogues OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/image-generation), [voix OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts), [limites et dépassements possibles](https://openrouter.ai/docs/api_reference/limits). Aucune validation distante payante, aucun déploiement NAS/Traefik réel ni garantie de disponibilité des modèles gratuits revendiqués.
