@@ -20,14 +20,20 @@ donc inconnue (`None`), et l’appel doit être autorisé par le parcours person
 opt-in. L’API TTS ne reçoit aucune option de routage `only`, `order` ou
 `max_price` issue de l’API chat.
 
-Un appel POST est émis une seule fois. Après validation du MP3, le fournisseur
+Un callback asynchrone optionnel `before_send` revalide les autorisations après
+les lectures préalables et immédiatement avant le POST ; il peut interrompre
+l’appel avec une `ProviderError` catégorique.
+
+Un appel POST est émis une seule fois. Après lecture du flux binaire, le fournisseur
 lit le reçu `GET /generation?id=...` avec la même clé, au maximum trois fois.
 Le reçu doit correspondre à l’identifiant du header `X-Generation-Id` et au
 modèle demandé, avec un `total_cost` fini et positif ou nul. Un coût gratuit
 non nul ou un reçu inconnu interdit de retourner l’audio. Un échec après le
 POST peut malgré cela avoir été facturé ; aucune relance POST automatique.
 Le résultat immuable expose `receipt_id` et `cost_amount`, sans état partagé
-entre générations.
+entre générations. Si un coût validé précède une erreur de validation du MP3,
+l’exception expose aussi `known_cost_usd`, `cost_amount`, `cost_currency` et
+`receipt_id`, pour conserver la dépense dans le registre personnel.
 
 Sources officielles : [TTS](https://openrouter.ai/docs/guides/overview/multimodal/tts),
 [reçus](https://openrouter.ai/docs/api/api-reference/generations/get-request-&-usage-metadata-for-a-generation),

@@ -35,7 +35,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
     BASE = "https://openrouter.ai/api/v1"
     JSON_LIMIT = 2 * 1024 * 1024
 
-    def __init__(self, *, api_key, model, transport=None, free=True, max_bytes=20*1024*1024):
+    def __init__(self, *, api_key, model, transport=None, free=True, max_bytes=20*1024*1024, before_send=None):
         if (not isinstance(model, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model)
                 or ".." in model):
@@ -43,10 +43,12 @@ class OpenRouterSpeechProvider(SpeechProvider):
         if (not isinstance(api_key, str) or not api_key.strip()
                 or any(ord(char) < 32 or ord(char) > 126 for char in api_key)
                 or not isinstance(free, bool) or not isinstance(max_bytes, int)
-                or isinstance(max_bytes, bool) or max_bytes < 1):
+                or isinstance(max_bytes, bool) or max_bytes < 1
+                or before_send is not None and not callable(before_send)):
             raise ProviderError("provider_not_configured")
         self.api_key, self.model, self.transport = api_key, model, transport
         self.free, self.max_bytes = free, max_bytes
+        self.before_send = before_send
         # Job cache keys must distinguish free and user-funded routing.
         self.config_version = 1 if free else 2
         self.model_config_version = self.config_version
@@ -158,8 +160,6 @@ class OpenRouterSpeechProvider(SpeechProvider):
                     raise ProviderError("incomplete_generation")
                 if finish is not None and receipt.get("total_cost") is not None:
                     amount = _amount(receipt["total_cost"], "cost_unknown")
-                    if self.free and amount != 0:
-                        raise ProviderError("cost_not_free")
                     return amount
             if attempt < 2:
                 await asyncio.sleep(0.05 * (attempt + 1))
@@ -167,6 +167,8 @@ class OpenRouterSpeechProvider(SpeechProvider):
 
     async def generate(self, request: SpeechRequest) -> OpenRouterSpeechResult:
         self.validate_format(request)
+        cost = None
+        receipt_id = ""
         try:
             async with httpx.AsyncClient(
                 transport=self.transport, timeout=httpx.Timeout(60, connect=10),
@@ -174,14 +176,15 @@ class OpenRouterSpeechProvider(SpeechProvider):
                 headers={"Authorization": "Bearer " + self.api_key},
             ) as client:
                 await self._preflight(client, request)
+                if self.before_send is not None:
+                    await self.before_send()
                 # No retry of this potentially billable POST, including on timeouts.
                 async with client.stream("POST", self.BASE + "/audio/speech", json={
                     "model": self.model, "input": request.text,
                     "voice": request.voice_id, "response_format": "mp3",
                 }) as response:
                     self._status(response.status_code)
-                    if response.headers.get("content-type", "").split(";")[0].strip().lower() != "audio/mpeg":
-                        raise ProviderError("invalid_audio")
+                    mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
                     receipt_id = response.headers.get("x-generation-id", "")
                     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}", receipt_id):
                         raise ProviderError("cost_unknown")
@@ -191,10 +194,25 @@ class OpenRouterSpeechProvider(SpeechProvider):
                         if len(content) > self.max_bytes:
                             raise ProviderError("provider_response_too_large")
                 audio = bytes(content)
-                validate_audio(audio, "audio/mpeg")
                 cost = await self._receipt(client, receipt_id)
+                if self.free and cost != 0:
+                    raise ProviderError("cost_not_free")
+                if mime != "audio/mpeg":
+                    raise ProviderError("invalid_audio")
+                validate_audio(audio, "audio/mpeg")
             return OpenRouterSpeechResult(audio, "audio/mpeg", self.name, self.model, cost, receipt_id=receipt_id)
-        except ProviderError:
+        except ProviderError as exc:
+            if cost is not None:
+                exc.known_cost_usd = cost
+                exc.cost_amount = cost
+                exc.cost_currency = "USD"
+                exc.receipt_id = receipt_id
             raise
         except Exception:
-            raise ProviderError("provider_unavailable") from None
+            exc = ProviderError("provider_unavailable")
+            if cost is not None:
+                exc.known_cost_usd = cost
+                exc.cost_amount = cost
+                exc.cost_currency = "USD"
+                exc.receipt_id = receipt_id
+            raise exc from None

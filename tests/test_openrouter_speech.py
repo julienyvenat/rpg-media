@@ -153,7 +153,8 @@ def test_binary_failures_sanitize_secrets_and_do_not_retry(kwargs, code):
         run(provider)
     assert "SUPER_SECRET" not in str(exc.value) and "PRIVATE_TEXT" not in str(exc.value)
     assert len([call for call in calls if call.method == "POST"]) == 1
-    assert not any(call.url.path.endswith("/generation") for call in calls)
+    if code != "invalid_audio":
+        assert not any(call.url.path.endswith("/generation") for call in calls)
 
 
 @pytest.mark.parametrize("value,code", [
@@ -187,3 +188,34 @@ def test_concurrent_calls_keep_receipts_on_results():
         assert [result.receipt_id for result in results] == ["gen-first", "gen-second"]
         assert not hasattr(provider, "last_receipt")
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("code", ["personal_profile_revoked", "forbidden"])
+def test_before_send_revocation_after_preflight_emits_no_post(code):
+    provider, calls = setup(free=False)
+    async def before_send():
+        assert [call.url.path for call in calls] == ["/api/v1/models", "/api/v1/key"]
+        raise ProviderError(code)
+    provider.before_send = before_send
+    with pytest.raises(ProviderError, match=code):
+        run(provider)
+    assert not any(call.method == "POST" for call in calls)
+
+
+@pytest.mark.parametrize("kwargs", [{"audio": b"corrupt"}, {"mime": "text/html"}])
+def test_known_receipt_cost_retained_on_invalid_paid_audio(kwargs):
+    provider, calls = setup(free=False, **kwargs)
+    with pytest.raises(ProviderError, match="invalid_audio") as exc:
+        run(provider)
+    assert exc.value.known_cost_usd == Decimal("0.012")
+    assert exc.value.cost_amount == Decimal("0.012") and exc.value.cost_currency == "USD"
+    assert exc.value.receipt_id == "gen-voice"
+    assert len([call for call in calls if call.method == "POST"]) == 1
+
+
+def test_free_overspend_retains_verified_cost_on_error():
+    provider, _ = setup(receipt={"id": "gen-voice", "model": MODEL, "total_cost": "0.2"})
+    with pytest.raises(ProviderError, match="cost_not_free") as exc:
+        run(provider)
+    assert exc.value.known_cost_usd == Decimal("0.2")
+    assert exc.value.receipt_id == "gen-voice"
