@@ -221,6 +221,33 @@ def test_free_overspend_retains_verified_cost_on_error():
     assert exc.value.receipt_id == "gen-voice"
 
 
+@pytest.mark.parametrize("finish", [{"finish_reason": "error"}, {"cancelled": True}, {"finish_reason": None}])
+@pytest.mark.parametrize("free", [False, True])
+def test_incomplete_generation_keeps_verified_receipt_cost(finish, free):
+    provider, calls = setup(free=free, receipt={"id": "gen-voice", "model": MODEL, "total_cost": "0.4", **finish})
+    with pytest.raises(ProviderError) as exc:
+        run(provider)
+    assert exc.value.code in ("incomplete_generation", "cost_unknown")
+    assert exc.value.known_cost_usd == Decimal("0.4")
+    assert exc.value.cost_amount == Decimal("0.4") and exc.value.cost_currency == "USD"
+    assert exc.value.receipt_id == "gen-voice"
+    assert len([call for call in calls if call.method == "POST"]) == 1
+
+
+@pytest.mark.parametrize("receipt", [
+    {"id": "gen-wrong", "model": MODEL, "total_cost": "0.4", "finish_reason": "error"},
+    {"id": "gen-voice", "model": "other/model", "total_cost": "0.4", "finish_reason": "error"},
+    {"id": "gen-voice", "model": MODEL, "total_cost": "NaN", "finish_reason": "error"},
+    {"id": "gen-voice", "model": MODEL, "finish_reason": "error"},
+])
+def test_unverified_failed_receipt_does_not_assert_known_cost(receipt):
+    provider, _ = setup(free=False, receipt=receipt)
+    with pytest.raises(ProviderError) as exc:
+        run(provider)
+    assert not hasattr(exc.value, "known_cost_usd")
+    assert not hasattr(exc.value, "cost_amount")
+
+
 @pytest.mark.parametrize("approved,remaining", [("4", "5"), ("5", "4"), ("5", "0"), ("NaN", "5")])
 def test_paid_key_caps_above_profile_or_remaining_segment_budget_refuse_before_post(approved, remaining):
     provider, calls = setup(free=False)

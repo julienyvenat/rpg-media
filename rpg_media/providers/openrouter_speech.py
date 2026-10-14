@@ -30,6 +30,16 @@ def _amount(value, code):
     return amount
 
 
+def _cost_error(code, cost, receipt_id):
+    error = ProviderError(code)
+    if cost is not None:
+        error.known_cost_usd = cost
+        error.cost_amount = cost
+        error.cost_currency = "USD"
+        error.receipt_id = receipt_id
+    return error
+
+
 class OpenRouterSpeechProvider(SpeechProvider):
     name = "openrouter-speech"
     BASE = "https://openrouter.ai/api/v1"
@@ -162,6 +172,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
             raise ProviderError("provider_unavailable") from None
 
     async def _receipt(self, client, receipt_id):
+        known_cost = None
         for attempt in range(3):
             response = await self._json(client, "/generation", params={"id": receipt_id}, pending=True)
             if response is not None:
@@ -170,17 +181,19 @@ class OpenRouterSpeechProvider(SpeechProvider):
                     raise ProviderError("invalid_provider_response")
                 if receipt.get("id") != receipt_id or receipt.get("model") != self.model:
                     raise ProviderError("invalid_provider_response")
+                # Verified billing remains relevant even when generation failed.
+                if receipt.get("total_cost") is not None:
+                    known_cost = _amount(receipt["total_cost"], "cost_unknown")
                 if receipt.get("cancelled") is True:
-                    raise ProviderError("incomplete_generation")
+                    raise _cost_error("incomplete_generation", known_cost, receipt_id)
                 finish = receipt.get("finish_reason", "stop")
                 if finish is not None and finish not in ("stop", "completed"):
-                    raise ProviderError("incomplete_generation")
+                    raise _cost_error("incomplete_generation", known_cost, receipt_id)
                 if finish is not None and receipt.get("total_cost") is not None:
-                    amount = _amount(receipt["total_cost"], "cost_unknown")
-                    return amount
+                    return known_cost
             if attempt < 2:
                 await asyncio.sleep(0.05 * (attempt + 1))
-        raise ProviderError("cost_unknown")
+        raise _cost_error("cost_unknown", known_cost, receipt_id)
 
     async def generate(self, request: SpeechRequest) -> OpenRouterSpeechResult:
         self.validate_format(request)
@@ -229,10 +242,4 @@ class OpenRouterSpeechProvider(SpeechProvider):
                 exc.receipt_id = receipt_id
             raise
         except Exception:
-            exc = ProviderError("provider_unavailable")
-            if cost is not None:
-                exc.known_cost_usd = cost
-                exc.cost_amount = cost
-                exc.cost_currency = "USD"
-                exc.receipt_id = receipt_id
-            raise exc from None
+            raise _cost_error("provider_unavailable", cost, receipt_id) from None
