@@ -30,11 +30,15 @@ def _amount(value, code):
     return amount
 
 
-def _cost_error(code, cost, receipt_id):
+def _cost_error(code, cost, receipt_id, *, final=True):
     error = ProviderError(code)
     if cost is not None:
-        error.known_cost_usd = cost
-        error.cost_amount = cost
+        error.cost_is_final = final
+        if final:
+            error.known_cost_usd = cost
+            error.cost_amount = cost
+        else:
+            error.observed_cost_usd = cost
         error.cost_currency = "USD"
         error.receipt_id = receipt_id
     return error
@@ -193,7 +197,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
                     return known_cost
             if attempt < 2:
                 await asyncio.sleep(0.05 * (attempt + 1))
-        raise _cost_error("cost_unknown", known_cost, receipt_id)
+        raise _cost_error("cost_unknown", known_cost, receipt_id, final=False)
 
     async def generate(self, request: SpeechRequest) -> OpenRouterSpeechResult:
         self.validate_format(request)
@@ -236,6 +240,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
             return OpenRouterSpeechResult(audio, "audio/mpeg", self.name, self.model, cost, receipt_id=receipt_id)
         except ProviderError as exc:
             if cost is not None:
+                exc.cost_is_final = True
                 exc.known_cost_usd = cost
                 exc.cost_amount = cost
                 exc.cost_currency = "USD"

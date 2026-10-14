@@ -34,6 +34,10 @@ Le résultat immuable expose `receipt_id` et `cost_amount`, sans état partagé
 entre générations. Si un coût validé précède une erreur de validation du MP3,
 l’exception expose aussi `known_cost_usd`, `cost_amount`, `cost_currency` et
 `receipt_id`, pour conserver la dépense dans le registre personnel.
+Une erreur portant un coût final vérifié annonce `cost_is_final=True`.
+Si le reçu reste en attente (`finish_reason=null`), un montant observé est
+exposé uniquement sous `observed_cost_usd`, avec `cost_is_final=False` ; il ne
+permet pas de solder ni de libérer la réservation personnelle.
 
 Sources officielles : [TTS](https://openrouter.ai/docs/guides/overview/multimodal/tts),
 [reçus](https://openrouter.ai/docs/api/api-reference/generations/get-request-&-usage-metadata-for-a-generation),

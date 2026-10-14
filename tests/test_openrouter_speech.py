@@ -221,7 +221,7 @@ def test_free_overspend_retains_verified_cost_on_error():
     assert exc.value.receipt_id == "gen-voice"
 
 
-@pytest.mark.parametrize("finish", [{"finish_reason": "error"}, {"cancelled": True}, {"finish_reason": None}])
+@pytest.mark.parametrize("finish", [{"finish_reason": "error"}, {"cancelled": True}])
 @pytest.mark.parametrize("free", [False, True])
 def test_incomplete_generation_keeps_verified_receipt_cost(finish, free):
     provider, calls = setup(free=free, receipt={"id": "gen-voice", "model": MODEL, "total_cost": "0.4", **finish})
@@ -229,8 +229,22 @@ def test_incomplete_generation_keeps_verified_receipt_cost(finish, free):
         run(provider)
     assert exc.value.code in ("incomplete_generation", "cost_unknown")
     assert exc.value.known_cost_usd == Decimal("0.4")
+    assert exc.value.cost_is_final is True
     assert exc.value.cost_amount == Decimal("0.4") and exc.value.cost_currency == "USD"
     assert exc.value.receipt_id == "gen-voice"
+    assert len([call for call in calls if call.method == "POST"]) == 1
+
+
+def test_pending_receipt_amount_is_observed_not_final():
+    provider, calls = setup(free=False, receipt={"id": "gen-voice", "model": MODEL,
+        "total_cost": "0.1", "finish_reason": None})
+    with pytest.raises(ProviderError, match="cost_unknown") as exc:
+        run(provider)
+    assert exc.value.cost_is_final is False
+    assert exc.value.observed_cost_usd == Decimal("0.1")
+    assert exc.value.receipt_id == "gen-voice" and exc.value.cost_currency == "USD"
+    assert not hasattr(exc.value, "known_cost_usd") and not hasattr(exc.value, "cost_amount")
+    assert len([call for call in calls if call.url.path.endswith("/generation")]) == 3
     assert len([call for call in calls if call.method == "POST"]) == 1
 
 
