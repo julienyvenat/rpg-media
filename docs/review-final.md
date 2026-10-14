@@ -111,3 +111,54 @@ nouveau revendiqué.
 Le prérequis Docker 08 est satisfait. R1 reste ouvert et attend le choix de
 comptabilisation payante de Julien. Ne pas passer l'objectif en done ni
 cocher la définition de fini complète avant sa résolution.
+
+## Tâche 09 — politique images par campagne, revue du 2026-10-14
+
+Base auditée : `933ac87`, puis correctif commité `fe0d1bc`.
+Verdict indépendant : **PASS pour le volet images uniquement**. La décision
+humaine est mise en œuvre : liste de modèles approuvée par Julien, prix
+vérifiés nuls, aucun repli payant, disponibilité et délai best effort. Le MJ
+humain courant ou son joueur responsable peut régler le défaut par campagne.
+La voix conserve son contrat ; la clarification de son périmètre reste sans
+réponse. Ce PASS ne clôt ni R1 globalement ni la définition de fini de 09.
+
+Audit ciblé : scopes et appartenance actuelle au hub, isolation des campagnes,
+délégation réservée au MJ, refus des services en modification, transaction de
+politique et recontrôle de la délégation persistée. La sélection réelle
+refuse les modèles hors liste et les adaptateurs payants ; le worker revalide
+la liste, le catalogue gratuit et les plafonds zéro. Les jobs et leur cache
+conservent le modèle sélectionné lors de la soumission, sans appel fournisseur
+dans cette soumission ; REST et MCP passent par les mêmes opérations core.
+
+### R3 — P2 — exclusion pendant l'attente du catalogue — corrigé
+
+Dans `933ac87`, `JobQueue.patch_policy` vérifiait le hub avant l'attente du
+catalogue, puis écrivait sans recontrôle de l'acteur et de la cible éventuelle.
+Reproduction indépendante sans réseau : bloquer `validate_free_model` sur un
+événement, exclure le MJ dans le membership simulé, libérer l'événement.
+Résultat initial : `PATCH_SUCCEEDED_AFTER_GM_REMOVAL test/one`.
+
+`fe0d1bc` recontrôle la cible puis l'acteur après le catalogue, immédiatement
+avant la transaction sans nouveau point d'attente ; le contrôle de la
+délégation persistée sous verrou est conservé. La même reproduction donne
+désormais `PATCH_AFTER_GM_REMOVAL forbidden POLICY_UNCHANGED True`.
+
+Preuves runtime indépendantes : `.venv/bin/python -m pytest -q
+tests/test_campaign_policy.py -k 'not rest_mcp'` donne **11 passed, 1
+deselected in 4.76s** après correction ; les cas couvrent notamment exclusion
+du MJ, du joueur responsable, de la cible et hub indisponible durant le
+catalogue. Avant correction, les sept cas ciblés existants passaient, mais
+la reproduction indépendante exposait R3. Le cas TestClient REST/MCP est
+audité statiquement, sans nouvelle exécution indépendante ici.
+
+Preuves transmises par le développeur sur `fe0d1bc` : ciblés **33 passed**,
+suite complète hors sandbox **98 passed in 24.45s**, `git diff --check` PASS.
+Aucun fournisseur réel appelé. Cette revue ne renouvelle pas les validations
+Docker, déploiement ou intégration hub réelle.
+
+Validation Docker du coder après `fe0d1bc` : reconstruction PASS et
+`sg docker -c 'python3 scripts/docker-smoke.py'` PASS (configuration,
+HTTP, UID, rootfs readonly, persistance après restart et HEALTHCHECK).
+Image : `sha256:998e0af254dff8fdf8aacc374ab57f48a0fcb5d5c3aeace58c984af601740e53`.
+Les ressources temporaires dédiées ont été nettoyées ; aucun déploiement ni
+appel réel de fournisseur.
