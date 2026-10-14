@@ -21,7 +21,8 @@ class AssetView(BaseModel):
     provider: str
     model: str
     lang: Literal['en','fr']
-    cost_amount: str
+    cost_amount: str | None
+    cost_status: Literal['known', 'private'] = 'known'
     cost_currency: str
     created_at: str
     provenance: dict

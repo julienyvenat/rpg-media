@@ -12,10 +12,11 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from tests.test_rest import rest
-from tests.test_storage import settings
+from tests.test_storage import settings, png, metadata
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation, JobError, JobQueue
 from rpg_media.core.personal import PersonalInput, PersonalModel, PersonalReservation, credential_cipher
 from rpg_media.providers.registry import ProviderRegistry
+from rpg_media.providers.images import ProviderError
 from tests.test_jobs import membership, principal
 from rpg_media.config import Settings
 from rpg_media.core.storage import AssetStore
@@ -37,6 +38,8 @@ def personal_queue(tmp_path, monkeypatch):
     Image.new('RGB', (64,64)).save(picture, format='PNG')
     queue.calls = []
     queue.price = '0.25'
+    queue.native_limit = Decimal('1')
+    queue.native_remaining = Decimal('1')
     queue.unknown = False
     def handle(request):
         queue.calls.append((request.method, request.url.path))
@@ -44,8 +47,9 @@ def personal_queue(tmp_path, monkeypatch):
             return httpx.Response(200, json={'data':[{'id':'paid/image', 'architecture':{'output_modalities':['image']}}]})
         if request.url.path.endswith('/key'):
             assert request.headers['Authorization'] == 'Bearer fictional-private-key'
-            return httpx.Response(200, json={'data':{'limit':10, 'limit_remaining':10}})
+            return httpx.Response(200, json={'data':{'limit':str(queue.native_limit), 'limit_remaining':str(queue.native_remaining)}})
         if request.url.path.endswith('/images'):
+            queue.native_remaining -= Decimal(queue.price)
             return httpx.Response(200,json={'data':[{'b64_json':base64.b64encode(b'bad image' if getattr(queue,'invalid',False) else picture.getvalue()).decode()}],
                 'usage':{} if queue.unknown else {'cost':queue.price}})
         raise AssertionError(request.url)
@@ -117,7 +121,7 @@ def test_ambiguous_call_keeps_full_reservation_and_no_retry(personal_queue):
 
 
 def test_overrun_records_true_cost_and_suppresses_asset(personal_queue):
-    q=personal_queue;profile=create(q,budget='0.1')
+    q=personal_queue;q.native_limit=q.native_remaining=Decimal('0.1');profile=create(q,budget='0.1')
     job=run(q.submit(generation(profile),principal()));run(q.run_one())
     done=q.get(job.id.removeprefix('job/'),principal())
     assert done.error_code=='personal_budget_exceeded' and done.asset_ids==[]
@@ -161,7 +165,7 @@ def test_paid_speech_segments_receipt_and_revoke_before_post(personal_queue):
             return httpx.Response(200,json={'data':[{'id':'paid/speech','architecture':{'output_modalities':['speech']},
                 'pricing':{'prompt':'1','completion':'1','request':'0'}}]})
         if request.url.path.endswith('/key'):
-            return httpx.Response(200,json={'data':{'limit':5,'limit_remaining':5}})
+            return httpx.Response(200,json={'data':{'limit':'1','limit_remaining':str(Decimal('1')-Decimal('0.1')*sum(method=='POST' for method,path in calls))}})
         if request.url.path.endswith('/audio/speech'):
             return httpx.Response(200,headers={'content-type':'audio/mpeg','x-generation-id':'receipt-1'},content=audio)
         if request.url.path.endswith('/generation'):
@@ -273,7 +277,7 @@ def test_free_speech_policy_snapshot_and_worker_allowlist(personal_queue):
     assert q.get(second.id.removeprefix('job/'),principal()).error_code=='model_not_approved'
 
 
-@pytest.mark.parametrize('failure', ['unknown_second_receipt', 'revoke_after_first', 'invalid_audio'])
+@pytest.mark.parametrize('failure', ['unknown_second_receipt', 'revoke_after_first', 'invalid_audio', 'finish_error'])
 def test_paid_voice_failure_preserves_known_cost_and_reservation(personal_queue,failure):
     from pathlib import Path
     q=personal_queue;audio=Path(__file__).with_name('fixtures').joinpath('silence.mp3').read_bytes()
@@ -284,7 +288,7 @@ def test_paid_voice_failure_preserves_known_cost_and_reservation(personal_queue,
             return httpx.Response(200,json={'data':[{'id':'paid/speech','architecture':{'output_modalities':['speech']},
                 'pricing':{'prompt':'1','completion':'1','request':'0'}}]})
         if request.url.path.endswith('/key'):
-            return httpx.Response(200,json={'data':{'limit':5,'limit_remaining':5}})
+            return httpx.Response(200,json={'data':{'limit':'1','limit_remaining':str(Decimal('1')-Decimal('0.1')*posts)}})
         if request.url.path.endswith('/audio/speech'):
             posts+=1
             return httpx.Response(200,headers={'content-type':'audio/mpeg','x-generation-id':f'receipt-{posts}'},
@@ -294,7 +298,8 @@ def test_paid_voice_failure_preserves_known_cost_and_reservation(personal_queue,
                 profile=session.get(PersonalModel,profile_id);profile.active=False;profile.version+=1
                 session.add(profile);session.commit()
         return httpx.Response(200,json={'data':{'id':f'receipt-{posts}','model':'paid/speech',
-            'total_cost':None if failure=='unknown_second_receipt' and posts==2 else '0.1'}})
+            'total_cost':None if failure=='unknown_second_receipt' and posts==2 else '0.4' if failure=='finish_error' else '0.1',
+            'finish_reason':'error' if failure=='finish_error' else 'stop'}})
     q.personal_transport=httpx.MockTransport(handle)
     profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',api_key='fictional-private-key',budget_usd='1'),principal()))
     profile_id=profile['id']
@@ -305,6 +310,135 @@ def test_paid_voice_failure_preserves_known_cost_and_reservation(personal_queue,
     assert done.status=='failed' and done.asset_ids==[]
     with Session(q.store.engine) as session:
         ledger=session.get(PersonalReservation,job.id)
-        assert ledger.actual_usd=='0.1'
+        assert ledger.actual_usd==('0.4' if failure=='finish_error' else '0.1')
         assert ledger.status==('reserved' if failure=='unknown_second_receipt' else 'settled')
     assert posts==(2 if failure=='unknown_second_receipt' else 1)
+
+
+@pytest.mark.parametrize('limit,remaining', [('10','0.1'),('0.1','0.2')])
+def test_personal_native_cap_cannot_exceed_explicit_budget(personal_queue,limit,remaining):
+    q=personal_queue;q.native_limit=Decimal(limit);q.native_remaining=Decimal(remaining)
+    with pytest.raises(ProviderError,match='personal_key_limit_exceeded'):
+        create(q,budget='0.1')
+    assert not any(method=='POST' for method,path in q.calls)
+    with Session(q.store.engine) as session:
+        assert not session.exec(select(PersonalModel)).all()
+
+
+def test_changed_native_cap_before_send_blocks_post(personal_queue):
+    q=personal_queue;profile=create(q);job=run(q.submit(generation(profile),principal()))
+    old=q.personal_transport.handler;keys=0
+    def handler(request):
+        nonlocal keys
+        if request.url.path.endswith('/key'):
+            keys+=1
+            if keys==3:
+                q.native_limit=Decimal('10')
+        return old(request)
+    q.personal_transport=httpx.MockTransport(handler)
+    run(q.run_one())
+    done=q.get(job.id.removeprefix('job/'),principal())
+    assert done.error_code=='personal_key_limit_exceeded'
+    assert not any(method=='POST' for method,path in q.calls)
+    with Session(q.store.engine) as session:
+        assert session.get(PersonalReservation,job.id).status=='settled'
+
+
+def test_native_credit_reset_cannot_bypass_remaining_budget(personal_queue):
+    q=personal_queue;profile=create(q)
+    job=run(q.submit(generation(profile),principal()));run(q.run_one())
+    assert q.get(job.id.removeprefix('job/'),principal()).status=='done'
+    q.native_remaining=Decimal('1')
+    with pytest.raises(ProviderError,match='personal_key_limit_exceeded'):
+        run(q.submit(generation(profile,'Next job'),principal()))
+    assert sum(method=='POST' for method,path in q.calls)==1
+
+
+def test_exclusion_during_personal_submission_catalogue_releases_everything(personal_queue):
+    from rpg_media.core.models import Job
+    q=personal_queue;profile=create(q);old=q.personal_transport.handler;excluded=False
+    async def current(identity,campaign):
+        return None if excluded and campaign else await membership(identity,campaign)
+    def handler(request):
+        nonlocal excluded
+        if request.url.path.endswith('/models'):
+            excluded=True
+        return old(request)
+    q.personal_transport=httpx.MockTransport(handler);q.membership=current
+    with pytest.raises(JobError,match='forbidden'):
+        run(q.submit(generation(profile),principal()))
+    with Session(q.store.engine) as session:
+        assert not session.exec(select(Job)).all()
+        assert not session.exec(select(PersonalReservation)).all()
+    assert not any(method=='POST' for method,path in q.calls)
+
+
+@pytest.mark.parametrize('kind',['image','speech'])
+def test_free_exclusion_during_catalogue_blocks_post_without_global_callback(personal_queue,kind):
+    from rpg_media.providers.images import OpenRouterImageProvider
+    from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
+    from rpg_media.providers.registry import image_provider_key, speech_provider_key
+    q=personal_queue;excluded=False;posts=[]
+    async def current(identity,campaign):
+        return None if excluded and campaign else await membership(identity,campaign)
+    def handler(request):
+        nonlocal excluded
+        if request.method=='POST':
+            posts.append(request)
+            pytest.fail('Excluded account must never send a provider POST')
+        if request.url.path.endswith('/models'):
+            excluded=True
+            return httpx.Response(200,json={'data':[{'id':'free/model','architecture':{'output_modalities':[kind if kind=='image' else 'speech']},
+                'pricing':{'prompt':'0','completion':'0','request':'0','image':'0'}}]})
+        return httpx.Response(200,json={'data':{'limit':0}})
+    transport=httpx.MockTransport(handler)
+    cls=OpenRouterImageProvider if kind=='image' else OpenRouterSpeechProvider
+    provider=cls(api_key='free-key',model='free/model',transport=transport)
+    key=(image_provider_key if kind=='image' else speech_provider_key)('free/model')
+    q.providers=ProviderRegistry({key:provider},image_models=('free/model',),default_image_model='free/model',
+        speech_models=('free/model',),default_speech_model='free/model')
+    q.membership=current
+    body={'image':{'type':'portrait','prompt':'Dragon','width':64,'height':64}} if kind=='image' else {'speech':{'text':'Bonjour'}}
+    job=run(q.submit(Generation(provider='openrouter-'+kind,campaign_ref='campaign/alpha',**body),principal()))
+    run(q.run_one())
+    assert q.get(job.id.removeprefix('job/'),principal()).error_code=='forbidden'
+    assert posts==[] and getattr(provider,'before_send',None) is None
+
+
+def test_paid_asset_cost_private_to_owner_across_rest_mcp(rest,png):
+    from tests.test_storage import headers
+    from tests.test_mcp import tool
+    client,key,_=rest
+    asset=client.app.state.store.create(png,**metadata(cost_currency='USD',generation_parameters={'payer':'personal'}))
+    ident=asset.id.removeprefix('asset/')
+    owner=client.get('/api/v1/assets/'+ident,headers=headers(key)).json()
+    assert owner['cost_amount']=='0.125000' and owner['cost_status']=='known'
+    for auth in (headers(key,sub='user/bob',role='gm'),headers(key,sub='service/table',role='gm',token_use='service',roles=['service'])):
+        response=client.get('/api/v1/assets/'+ident,headers=auth)
+        assert response.status_code==200
+        assert response.json()['cost_amount'] is None and response.json()['cost_status']=='private'
+        listing=client.get('/api/v1/assets',headers=auth).json()
+        assert listing['items'][0]['cost_amount'] is None
+        result=tool(client,'get_asset',{'ident':ident},auth)
+        assert result['structuredContent']['cost_amount'] is None and result['structuredContent']['cost_status']=='private'
+
+
+def test_campaign_check_follows_final_personal_account_check(personal_queue):
+    q=personal_queue;profile=create(q);job=run(q.submit(generation(profile),principal()))
+    old=q.personal_transport.handler;keys=0;armed=False;excluded=False
+    def handler(request):
+        nonlocal keys,armed
+        if request.url.path.endswith('/key'):
+            keys+=1
+            if keys==3:
+                armed=True
+        return old(request)
+    async def current(identity,campaign):
+        nonlocal excluded
+        if armed and campaign is None:
+            excluded=True
+        return None if excluded and campaign else await membership(identity,campaign)
+    q.personal_transport=httpx.MockTransport(handler);q.membership=current
+    run(q.run_one())
+    assert q.get(job.id.removeprefix('job/'),principal()).error_code=='forbidden'
+    assert not any(method=='POST' for method,path in q.calls)

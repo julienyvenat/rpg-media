@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from copy import copy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 import fcntl
@@ -18,6 +19,7 @@ from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
 from rpg_media.providers.registry import image_provider_key
+from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from .models import BudgetReservation, CampaignMediaPolicy, Job
 from .storage import AssetStore
@@ -150,7 +152,7 @@ class JobQueue:
             profiles = session.exec(select(PersonalModel).where(PersonalModel.owner_sub == principal['sub'])).all()
             return {'items': [personal_view(profile) for profile in profiles]}
 
-    def personal_factory(self, profile):
+    def personal_factory(self, profile, *, remaining_budget_usd=None):
         try:
             key = self.cipher.decrypt(profile.ciphertext.encode()).decode()
             if profile.kind == 'image':
@@ -160,20 +162,29 @@ class JobQueue:
                 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
                 provider = OpenRouterSpeechProvider(api_key=key, model=profile.model, free=False,
                     transport=self.personal_transport, max_bytes=self.store.settings.max_asset_bytes)
+            provider.approved_limit_usd = Decimal(profile.budget_usd)
+            provider.remaining_budget_usd = remaining_budget_usd if remaining_budget_usd is not None else Decimal(profile.budget_usd)
             provider.config_version = profile.version
             return provider
         except Exception:
             raise JobError('personal_credential_unavailable') from None
 
-    async def personal_provider(self, ident, principal, *, version=None):
+    async def personal_provider(self, ident, principal, *, version=None, remaining_budget_usd=None):
         await self.personal_authorize(principal)
         with Session(self.store.engine) as session:
             profile = session.get(PersonalModel, ident)
+            records = session.exec(select(PersonalReservation).where(PersonalReservation.profile_id == ident)).all()
+            spent = sum(Decimal(record.actual_usd or '0') for record in records)
         if not profile or profile.owner_sub != principal['sub']:
             raise JobError('forbidden')
         if not profile.active or (version is not None and profile.version != version):
             raise JobError('personal_model_revoked')
-        provider = self.personal_factory(profile)
+        available = Decimal(profile.budget_usd) - spent
+        if remaining_budget_usd is not None:
+            available = min(available, remaining_budget_usd)
+        if available <= 0:
+            raise JobError('personal_budget_exceeded')
+        provider = self.personal_factory(profile, remaining_budget_usd=available)
         await provider.validate_model()
         # Speech validate_model checks the native key cap itself.
         if profile.kind == 'image':
@@ -182,8 +193,11 @@ class JobQueue:
 
     async def save_personal(self, body, principal, ident=None):
         await self.personal_authorize(principal)
+        spent = Decimal("0")
         if ident:
             with Session(self.store.engine) as session:
+                records = session.exec(select(PersonalReservation).where(PersonalReservation.profile_id == ident)).all()
+                spent = sum(Decimal(record.actual_usd or "0") for record in records)
                 existing = session.get(PersonalModel, ident)
                 if not existing or existing.owner_sub != principal['sub']:
                     raise JobError('forbidden')
@@ -191,7 +205,10 @@ class JobQueue:
             raise JobError('operator_key_forbidden')
         profile = PersonalModel(owner_sub=principal['sub'], kind=body.kind, model=body.model,
             ciphertext=self.cipher.encrypt(body.api_key.get_secret_value().encode()).decode(), budget_usd=str(body.budget_usd))
-        provider = self.personal_factory(profile)
+        available = body.budget_usd-spent
+        if available <= 0:
+            raise JobError("personal_budget_exceeded")
+        provider = self.personal_factory(profile, remaining_budget_usd=available)
         await provider.validate_model()
         if profile.kind == 'image':
             await validate_personal_key(provider)
@@ -403,6 +420,8 @@ class JobQueue:
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
         payload["identity"] = identity
+        if personal:
+            await self.authorize(principal, generation.campaign_ref, submitting=True)
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
@@ -535,6 +554,8 @@ class JobQueue:
                     personal_reserved = Decimal(session.get(PersonalReservation, job.id).reserved_usd)
             else:
                 provider=self.providers.get(payload["provider"])
+                if isinstance(provider, (OpenRouterImageProvider, OpenRouterSpeechProvider)):
+                    provider=copy(provider)
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
             speech=payload.get("kind")=="speech"
@@ -561,27 +582,32 @@ class JobQueue:
             for index,request in enumerate(requests):
                 await self.authorize(payload["identity"],job.campaign_ref)
                 if personal:
-                    profile, provider = await self.personal_provider(personal, payload['identity'], version=payload['personal_version'])
+                    profile, provider = await self.personal_provider(personal, payload['identity'], version=payload['personal_version'],
+                        remaining_budget_usd=personal_reserved-known_actual)
                     if known_actual >= personal_reserved:
                         raise JobError('personal_budget_exceeded')
-                if personal:
+                if personal or isinstance(provider, (OpenRouterImageProvider, OpenRouterSpeechProvider)):
                     async def check_before_send():
                         nonlocal sent, personal_actual
+                        if personal:
+                            await self.personal_authorize(payload['identity'])
+                        # Campaign membership is the final remote authorization read.
                         await self.authorize(payload['identity'], job.campaign_ref)
-                        await self.personal_authorize(payload['identity'])
-                        with Session(self.store.engine) as session:
-                            current_profile = session.get(PersonalModel, personal)
-                            if not current_profile.active or current_profile.version != payload['personal_version']:
-                                raise JobError('personal_model_revoked')
+                        if personal:
+                            with Session(self.store.engine) as session:
+                                current_profile = session.get(PersonalModel, personal)
+                                if not current_profile.active or current_profile.version != payload['personal_version']:
+                                    raise JobError('personal_model_revoked')
                         sent=True
-                        personal_actual=None
+                        if personal:
+                            personal_actual=None
                     async def before_send():
                         try:
                             await check_before_send()
                         except JobError as exc:
                             raise ProviderError(exc.code) from None
                     provider.before_send = before_send
-                if not personal:
+                else:
                     sent=True
                 actual=None
                 result=await provider.generate(request)
@@ -604,6 +630,8 @@ class JobQueue:
                     raise JobError("provider_contract_violation")
                 parameters={"provider_config_version":provider.config_version, "style":payload["style"],
                             "request":request.model_dump(mode="json")}
+                if personal:
+                    parameters["payer"] = "personal"
                 if speech:
                     parameters.update(index=index,segment_count=len(requests),duration_seconds=validate_audio(result.content,result.mime))
                 entries.append((result.content,dict(

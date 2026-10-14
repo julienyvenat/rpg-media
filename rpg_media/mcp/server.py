@@ -157,10 +157,11 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
     @server.tool(description='Lire les métadonnées et URL privée d’un asset par UUID ; mêmes droits/provenance que REST. Aucun prompt secret ou contenu base64. Le fichier exige son propre Bearer.')
     async def get_asset(ident:UUID,ctx:Context,lang:Literal['en','fr']='en') -> CallToolResult:
         async def operation():
-            asset=store.get(str(ident),principal(ctx,'media:read'))
+            actor=principal(ctx,'media:read')
+            asset=store.get(str(ident),actor)
             if asset is None:
                 raise HTTPException(404)
-            return asset_view(asset,lang)
+            return asset_view(asset,lang,actor)
         return await invoke(ctx,'get_asset',operation)
 
     @server.tool(description='Choisir un style et un format d’image avant génération, par univers/type, FR/EN. Catalogue identique à REST ; noms, versions et dimensions, sans template secret. Le style ne garantit ni disponibilité ni coût.')

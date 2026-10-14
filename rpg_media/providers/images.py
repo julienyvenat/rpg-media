@@ -250,6 +250,9 @@ class OpenRouterImageProvider(RemoteImageProvider):
                     "modalities":["image"] if "text" not in modalities else ["image","text"],
                     "image_config":{"aspect_ratio":aspect_ratio(request)},
                     "provider":{"allow_fallbacks":False,"max_price":{"prompt":0,"completion":0,"request":0,"image":0}}}
+            callback = getattr(self, "before_send", None)
+            if callback:
+                await callback()
             result = await self.json_request("POST","https://openrouter.ai/api/v1/chat/completions",
                                              headers={"Authorization":"Bearer "+self.api_key},body=body)
             value = result["choices"][0]["message"]["images"][0]["image_url"]["url"]

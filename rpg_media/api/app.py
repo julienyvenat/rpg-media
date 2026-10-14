@@ -120,7 +120,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     def asset_metadata(ident: UUID, response:Response, lang:Literal['en','fr']='en', principal: dict = Depends(read_principal)):
         asset = asset_for(str(ident), principal)
         response.headers['Cache-Control']='no-store'
-        return asset_view(asset,lang)
+        return asset_view(asset,lang,principal)
 
     @app.get("/api/v1/assets/{ident}/file")
     def asset_file(ident: UUID, request: Request, principal: dict = Depends(read_principal)):

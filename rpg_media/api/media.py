@@ -40,10 +40,12 @@ def timestamp(value):
     return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
 
 
-def asset_view(asset, lang="en"):
+def asset_view(asset, lang="en", principal=None):
     data=asset.model_dump(exclude={"prompt","owner_sub","generation_parameters","request_fingerprint"})
     data['created_at']=timestamp(asset.created_at)
-    data['cost_amount']=str(asset.cost_amount)
+    private = asset.generation_parameters.get('payer') == 'personal' and not (principal and principal.get('token_use') == 'user' and principal.get('sub') == asset.owner_sub)
+    data['cost_amount']=None if private else str(asset.cost_amount)
+    data['cost_status']='private' if private else 'known'
     data['url']=f"/api/v1/assets/{asset.id.removeprefix('asset/')}/file"
     data['display_title']=asset.title.get(lang) or asset.title.get('en')
     return data
@@ -139,7 +141,7 @@ def register_routes(app, queue, store):
                principal=Depends(read_principal)):
         items,total=store.list(principal,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,limit=limit,offset=offset)
         response.headers['Cache-Control']='no-store'
-        return {"items":[asset_view(asset,lang) for asset in items],"total":total,"limit":limit,"offset":offset}
+        return {"items":[asset_view(asset,lang,principal) for asset in items],"total":total,"limit":limit,"offset":offset}
 
     @app.get('/api/v1/styles',response_model=StylePage)
     def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),

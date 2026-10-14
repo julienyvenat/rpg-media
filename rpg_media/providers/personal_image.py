@@ -11,7 +11,14 @@ async def validate_personal_key(provider):
         remaining = Decimal(str(data['limit_remaining']))
         if not cap.is_finite() or not remaining.is_finite() or cap <= 0 or remaining <= 0:
             raise ValueError()
+        approved = getattr(provider, 'approved_limit_usd', None)
+        available = getattr(provider, 'remaining_budget_usd', None)
+        if ((approved is not None and cap > approved)
+                or (available is not None and remaining > available) or remaining > cap):
+            raise ProviderError('personal_key_limit_exceeded')
         return remaining
+    except ProviderError:
+        raise
     except Exception:
         raise ProviderError('personal_key_limit_required') from None
 
