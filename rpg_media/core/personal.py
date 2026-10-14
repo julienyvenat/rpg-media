@@ -28,6 +28,7 @@ class PersonalReservation(SQLModel, table=True):
     profile_id: str = Field(index=True)
     reserved_usd: str
     actual_usd: str | None = None
+    observed_usd: str | None = None
     status: str = 'reserved'
 
 

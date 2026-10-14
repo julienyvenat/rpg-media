@@ -405,11 +405,12 @@ def test_free_exclusion_during_catalogue_blocks_post_without_global_callback(per
     assert posts==[] and getattr(provider,'before_send',None) is None
 
 
-def test_paid_asset_cost_private_to_owner_across_rest_mcp(rest,png):
+@pytest.mark.parametrize('parameters',[{}, {'payer':'personal'}])
+def test_paid_asset_cost_private_to_owner_across_rest_mcp(rest,png,parameters):
     from tests.test_storage import headers
     from tests.test_mcp import tool
     client,key,_=rest
-    asset=client.app.state.store.create(png,**metadata(cost_currency='USD',generation_parameters={'payer':'personal'}))
+    asset=client.app.state.store.create(png,**metadata(cost_currency='USD',generation_parameters=parameters))
     ident=asset.id.removeprefix('asset/')
     owner=client.get('/api/v1/assets/'+ident,headers=headers(key)).json()
     assert owner['cost_amount']=='0.125000' and owner['cost_status']=='known'
@@ -442,3 +443,53 @@ def test_campaign_check_follows_final_personal_account_check(personal_queue):
     run(q.run_one())
     assert q.get(job.id.removeprefix('job/'),principal()).error_code=='forbidden'
     assert not any(method=='POST' for method,path in q.calls)
+
+
+@pytest.mark.parametrize('first_final',[False,True])
+def test_pending_receipt_retains_reservation_and_private_observation(personal_queue,first_final):
+    from pathlib import Path
+    q=personal_queue;audio=Path(__file__).with_name('fixtures').joinpath('silence.mp3').read_bytes();posts=0
+    def handle(request):
+        nonlocal posts
+        if request.url.path.endswith('/models'):
+            return httpx.Response(200,json={'data':[{'id':'paid/speech','architecture':{'output_modalities':['speech']},
+                'pricing':{'prompt':'1','completion':'1','request':'0'}}]})
+        if request.url.path.endswith('/key'):
+            remaining=Decimal('1')-(Decimal('0.2') if first_final and posts else Decimal('0'))
+            return httpx.Response(200,json={'data':{'limit':'1','limit_remaining':str(remaining)}})
+        if request.url.path.endswith('/audio/speech'):
+            posts+=1
+            return httpx.Response(200,headers={'content-type':'audio/mpeg','x-generation-id':f'receipt-{posts}'},content=audio)
+        terminal=first_final and posts==1
+        return httpx.Response(200,json={'data':{'id':f'receipt-{posts}','model':'paid/speech',
+            'total_cost':'0.2' if terminal else '0.1','finish_reason':'stop' if terminal else None}})
+    q.personal_transport=httpx.MockTransport(handle)
+    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',api_key='fictional-private-key',budget_usd='1'),principal()))
+    request=Generation(provider='openrouter-speech',personal_model_id=profile['id'],campaign_ref='campaign/alpha',
+        speech={'text':'Bonjour. '*600 if first_final else 'Bonjour.'})
+    job=run(q.submit(request,principal()));run(q.run_one())
+    done=q.get(job.id.removeprefix('job/'),principal())
+    assert done.status=='failed' and done.error_code=='cost_unknown' and done.asset_ids==[]
+    with Session(q.store.engine) as session:
+        ledger=session.get(PersonalReservation,job.id)
+        assert ledger.status=='reserved' and ledger.reserved_usd=='1'
+        assert ledger.actual_usd==('0.2' if first_final else None)
+        assert ledger.observed_usd==('0.3' if first_final else '0.1')
+        assert session.get(PersonalModel,profile['id']).budget_usd=='1'
+    followup=request.model_copy(update={'speech':request.speech.model_copy(update={'text':'Another request'})})
+    with pytest.raises(JobError,match='personal_budget_reserved'):
+        run(q.submit(followup,principal()))
+    assert posts==(2 if first_final else 1)
+
+
+def test_old_personal_ledger_observation_migration_preserves_final_cost(tmp_path):
+    store=AssetStore(Settings(tmp_path,'sqlite:///'+str(tmp_path/'old-ledger.sqlite')))
+    with store.engine.begin() as connection:
+        connection.execute(text('DROP TABLE personalreservation'))
+        connection.execute(text('CREATE TABLE personalreservation (job_id VARCHAR PRIMARY KEY, profile_id VARCHAR, reserved_usd VARCHAR, actual_usd VARCHAR, status VARCHAR)'))
+        connection.execute(text("INSERT INTO personalreservation VALUES ('job/legacy','profile/legacy','1','0.2','reserved')"))
+    JobQueue(store,{},membership=membership)
+    with Session(store.engine) as session:
+        ledger=session.get(PersonalReservation,'job/legacy')
+        assert ledger.actual_usd=='0.2' and ledger.reserved_usd=='1' and ledger.observed_usd is None
+    store.close()

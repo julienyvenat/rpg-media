@@ -137,6 +137,9 @@ class JobQueue:
             columns = {column["name"] for column in inspect(connection).get_columns("campaignmediapolicy")}
             if "speech_model" not in columns:
                 connection.execute(text("ALTER TABLE campaignmediapolicy ADD COLUMN speech_model VARCHAR"))
+            personal_columns = {column["name"] for column in inspect(connection).get_columns("personalreservation")}
+            if "observed_usd" not in personal_columns:
+                connection.execute(text("ALTER TABLE personalreservation ADD COLUMN observed_usd VARCHAR"))
             connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS active_job_fingerprint ON job(request_fingerprint) WHERE status != 'failed'"))
 
     async def personal_authorize(self, principal):
@@ -501,10 +504,12 @@ class JobQueue:
             session.refresh(job)
             return job
 
-    def record_personal(self, ident, amount):
+    def record_personal(self, ident, amount, *, observed=False):
         with Session(self.store.engine) as session:
             reservation = session.get(PersonalReservation, ident)
-            reservation.actual_usd = str(amount)
+            if not observed:
+                reservation.actual_usd = str(amount)
+            reservation.observed_usd = str(amount)
             session.add(reservation)
             session.commit()
 
@@ -648,7 +653,14 @@ class JobQueue:
             raise
         except (JobError,ProviderError) as exc:
             charge = getattr(exc, 'known_cost_usd', getattr(exc, 'cost_amount', None))
-            if personal and isinstance(charge, Decimal) and charge.is_finite() and charge >= 0:
+            final = getattr(exc, 'cost_is_final', True) and exc.code != 'cost_unknown'
+            observation = getattr(exc, 'observed_cost_usd', charge if not final else None)
+            if personal and not final:
+                personal_actual = None
+                actual = None
+                if isinstance(observation, Decimal) and observation.is_finite() and observation >= 0:
+                    self.record_personal(job.id, known_actual+observation, observed=True)
+            elif personal and isinstance(charge, Decimal) and charge.is_finite() and charge >= 0:
                 known_actual += charge
                 personal_actual = known_actual
                 actual = 0

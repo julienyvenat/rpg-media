@@ -43,7 +43,9 @@ def timestamp(value):
 def asset_view(asset, lang="en", principal=None):
     data=asset.model_dump(exclude={"prompt","owner_sub","generation_parameters","request_fingerprint"})
     data['created_at']=timestamp(asset.created_at)
-    private = asset.generation_parameters.get('payer') == 'personal' and not (principal and principal.get('token_use') == 'user' and principal.get('sub') == asset.owner_sub)
+    payer = asset.generation_parameters.get('payer')
+    personal_cost = payer == 'personal' or (payer != 'platform' and asset.cost_amount > 0)
+    private = personal_cost and not (principal and principal.get('token_use') == 'user' and principal.get('sub') == asset.owner_sub)
     data['cost_amount']=None if private else str(asset.cost_amount)
     data['cost_status']='private' if private else 'known'
     data['url']=f"/api/v1/assets/{asset.id.removeprefix('asset/')}/file"
