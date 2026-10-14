@@ -41,3 +41,33 @@ TLS/hostname media configurables, même host ajouté à la protection MCP DNS.
 Mise en ligne NAS hors de cette tâche ; aucune exécution de l'override ni
 création de réseau effectuée. Intégration hub et base PostgreSQL de production
 relèvent des tâches plateforme, sans prétendre qu'un compose local les valide.
+
+## Validation locale — 2026-10-13
+
+L'ajout au groupe Docker était présent dans le compte, mais absent de la
+session existante. Un nouveau shell `sg docker` applique ces droits sans
+modifier les groupes : moteur Docker **29.4.0**.
+
+```sh
+sg docker -c 'docker build -t rpg-media:local .'
+sg docker -c 'python3 scripts/docker-smoke.py'
+```
+
+Build PASS, image
+`sha256:17a4ddf0d177c649c604e2be35e755723530396d226dfad3e567df89b69b8b4b`.
+Le script utilise un conteneur et un volume neufs à noms uniques, un port
+aléatoire sur 127.0.0.1, puis nettoie uniquement ces ressources. Il vérifie :
+
+- configuration Compose locale et override Traefik : PASS ;
+- `/healthz` HTTP 200 et statut attendu, OpenAPI images/voix : PASS ;
+- accès anonyme aux assets refusé HTTP 401 : PASS ;
+- UID effectif 10001, utilisateur `rpg`, rootfs readonly : PASS ;
+- écriture dans le volume, fichier témoin conservé après restart : PASS ;
+- HEALTHCHECK Docker `healthy` : PASS.
+
+Le runtime testé est l'image avec les protections du Compose, lancée via
+`docker run`. Le Compose est validé syntaxiquement ; l'override Traefik,
+les identités hub réelles et les fournisseurs distants ne sont pas lancés.
+Le fichier témoin est indépendant de SQLite : aucun contenu de base ni
+secret n'est lu. La décision de comptabilisation payante reste ouverte dans
+la tâche 09 et n'empêche pas cette preuve de packaging/runtime.
