@@ -65,8 +65,23 @@ des assertions : aucun défaut bloquant R2.
 Preuve runtime transmise par root sur ce commit : **86 passed in 18.92s**
 hors sandbox. La relance indépendante ciblée a bloqué dans TestClient sous
 sandbox ; la demande d'exécution hors sandbox a été interrompue. Cette
-re-revue n'ajoute donc pas de nouvelle preuve runtime indépendante. R1 et
-Docker restent ouverts ; le verdict global FAIL est maintenu.
+re-revue n'ajoute donc pas de nouvelle preuve runtime indépendante. À cette
+date, R1 et Docker restaient ouverts ; le verdict global FAIL était maintenu.
+
+## Docker 08 — validation et revue du 2026-10-14
+
+Accès au moteur rétabli par un shell `sg docker`, moteur 29.4.0. Build réussi
+et script commité `scripts/docker-smoke.py` exécuté : Compose et override
+validés syntaxiquement, santé HTTP 200, OpenAPI, accès anonyme HTTP 401,
+UID 10001, rootfs readonly, volume conservé après restart et HEALTHCHECK
+`healthy`. Seuls le conteneur et le volume temporaires dédiés ont été nettoyés.
+Image : `sha256:17a4ddf0d177c649c604e2be35e755723530396d226dfad3e567df89b69b8b4b`.
+
+Revue indépendante du commit `947b45f` : **PASS 08** sur l'audit statique et
+les preuves runtime du coder. La relance du reviewer a été interrompue au
+contrôle d'approbation et n'est pas revendiquée comme preuve indépendante.
+Le déploiement Traefik/NAS, l'identité hub réelle et les fournisseurs distants
+restent hors périmètre de cette validation. Détails : [Docker](docker.md).
 
 ## Vérifications et limites
 
@@ -78,7 +93,7 @@ Docker restent ouverts ; le verdict global FAIL est maintenu.
 | Provenance/cache | Empreinte inclut portée propriétaire/campagne et provenance ; tests PASS |
 | REST/MCP | Façades communes, HTTP/stdio et contrôles token-file ; suite PASS |
 | Images multi-fournisseur et voix réelle via application | R1 ; adaptateurs simulés seulement pour fournisseurs payants |
-| Docker | Packaging commité ; ticket 08 human_decision, preuve build/runtime manquante ; root confirme `timeout 10s docker info` hors sandbox : permission denied sur unix:///var/run/docker.sock |
+| Docker | Build/runtime local PASS, commit 947b45f et revue indépendante 08 PASS ; droits appliqués via sg docker |
 | Suivi hub03 | Fichier de tests lu : vrais IdentityVerifier media production/JWKS et HubMembership ; exécution ciblée empêchée par dépendance argon2 absente dans l'environnement media |
 | Configuration de déploiement réelle | Non validée ; aucun déploiement effectué |
 
@@ -93,6 +108,6 @@ Commande intégration : `PYTHONPATH=/home/julieny/rpg-platform/rpg-hub
 `ModuleNotFoundError: No module named 'argon2'`. Aucun PASS runtime hub03
 nouveau revendiqué.
 
-La tâche 09 dépend également du PASS de 08. Tant que Docker runtime et R1
-restent ouverts, ne pas passer l'objectif en done ni cocher la définition
-de fini complète.
+Le prérequis Docker 08 est satisfait. R1 reste ouvert et attend le choix de
+comptabilisation payante de Julien. Ne pas passer l'objectif en done ni
+cocher la définition de fini complète avant sa résolution.
