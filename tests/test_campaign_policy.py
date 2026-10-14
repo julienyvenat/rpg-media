@@ -184,3 +184,43 @@ def test_delegation_revoked_during_catalogue_wait_cannot_write(models):
             await pending
     run(race())
     assert queue.policy_view('campaign/alpha')['image_model'] is None
+
+
+@pytest.mark.parametrize('removed', ['gm', 'delegate', 'target', 'hub'])
+def test_membership_changed_during_catalogue_wait_cannot_write(models,removed):
+    queue,_,_=models
+    if removed=='delegate':
+        patch(queue,responsible_sub='user/bob')
+    before=queue.policy_view('campaign/alpha')
+    actor=principal('user/bob',role='player') if removed=='delegate' else principal()
+    body=CampaignPolicyPatch(image_model='test/two',responsible_sub='user/carol') if removed=='target' else CampaignPolicyPatch(image_model='test/two')
+    async def race():
+        reached=asyncio.Event()
+        release=asyncio.Event()
+        changed=False
+        checked=[]
+        async def current(identity,campaign):
+            checked.append((identity['sub'],changed))
+            if changed:
+                if removed=='hub':
+                    raise OSError('PRIVATE upstream failure')
+                excluded='user/carol' if removed=='target' else actor['sub']
+                if identity['sub']==excluded:
+                    return None
+            return identity['campaigns'].get(campaign)
+        queue.membership=current
+        async def delayed():
+            reached.set()
+            await release.wait()
+            return ['image']
+        queue.providers[image_provider_key('test/two')].validate_free_model=delayed
+        pending=asyncio.create_task(queue.patch_policy('campaign/alpha',body,actor))
+        await reached.wait()
+        changed=True
+        release.set()
+        with pytest.raises(JobError,match='hub_unavailable' if removed=='hub' else 'forbidden'):
+            await pending
+        expected_subject='user/carol' if removed=='target' else actor['sub']
+        assert (expected_subject,True) in checked
+    run(race())
+    assert queue.policy_view('campaign/alpha')==before

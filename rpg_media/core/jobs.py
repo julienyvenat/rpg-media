@@ -181,6 +181,7 @@ class JobQueue:
         policy = self.image_policy(campaign)
         if role != "gm" and (not policy or policy.responsible_sub != principal["sub"]):
             raise JobError("forbidden")
+        target = None
         if "responsible_sub" in patch.model_fields_set:
             if role != "gm":
                 raise JobError("forbidden")
@@ -189,6 +190,11 @@ class JobQueue:
                 await self.authorize(target, campaign)
         if "image_model" in patch.model_fields_set and patch.image_model is not None:
             await self.approved_image_provider(patch.image_model, verify_free=True)
+        # Catalogue I/O can outlive current membership. Refresh both identities,
+        # with the actor last, before the short transaction without await points.
+        if target is not None:
+            await self.authorize(target, campaign)
+        role = await self.authorize(principal, campaign, submitting=True)
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             policy = session.get(CampaignMediaPolicy, campaign) or CampaignMediaPolicy(campaign_ref=campaign)
