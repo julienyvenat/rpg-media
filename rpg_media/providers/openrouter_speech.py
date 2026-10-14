@@ -35,7 +35,8 @@ class OpenRouterSpeechProvider(SpeechProvider):
     BASE = "https://openrouter.ai/api/v1"
     JSON_LIMIT = 2 * 1024 * 1024
 
-    def __init__(self, *, api_key, model, transport=None, free=True, max_bytes=20*1024*1024, before_send=None):
+    def __init__(self, *, api_key, model, transport=None, free=True, max_bytes=20*1024*1024,
+                 before_send=None, approved_limit_usd=None, remaining_budget_usd=None):
         if (not isinstance(model, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model)
                 or ".." in model):
@@ -49,6 +50,11 @@ class OpenRouterSpeechProvider(SpeechProvider):
         self.api_key, self.model, self.transport = api_key, model, transport
         self.free, self.max_bytes = free, max_bytes
         self.before_send = before_send
+        self.approved_limit_usd = approved_limit_usd
+        self.remaining_budget_usd = remaining_budget_usd
+        for value in (approved_limit_usd, remaining_budget_usd):
+            if value is not None:
+                _amount(value, "personal_key_limit_exceeded")
         # Job cache keys must distinguish free and user-funded routing.
         self.config_version = 1 if free else 2
         self.model_config_version = self.config_version
@@ -117,6 +123,10 @@ class OpenRouterSpeechProvider(SpeechProvider):
         voices = model.get("supported_voices")
         if request is not None and voices is not None and (not isinstance(voices, list) or request.voice_id not in voices):
             raise ProviderError("unsupported_voice")
+        await self._key_budget(client)
+        return modalities
+
+    async def _key_budget(self, client):
         key_response = await self._json(client, "/key")
         key = key_response.get("data")
         code = "zero_budget_key_required" if self.free else "finite_budget_key_required"
@@ -126,9 +136,16 @@ class OpenRouterSpeechProvider(SpeechProvider):
         if self.free:
             if limit != 0:
                 raise ProviderError(code)
-        elif limit <= 0 or _amount(key.get("limit_remaining"), code) <= 0:
-            raise ProviderError(code)
-        return modalities
+        else:
+            remaining = _amount(key.get("limit_remaining"), code)
+            if limit <= 0 or remaining <= 0:
+                raise ProviderError(code)
+            if (self.approved_limit_usd is not None
+                    and limit > _amount(self.approved_limit_usd, "personal_key_limit_exceeded")):
+                raise ProviderError("personal_key_limit_exceeded")
+            if (self.remaining_budget_usd is not None
+                    and remaining > _amount(self.remaining_budget_usd, "personal_key_limit_exceeded")):
+                raise ProviderError("personal_key_limit_exceeded")
 
     async def validate_model(self):
         """Read-only capability, current pricing and key-budget preflight."""
@@ -176,6 +193,9 @@ class OpenRouterSpeechProvider(SpeechProvider):
                 headers={"Authorization": "Bearer " + self.api_key},
             ) as client:
                 await self._preflight(client, request)
+                if not self.free:
+                    # Read current key caps, then perform the final authorization check.
+                    await self._key_budget(client)
                 if self.before_send is not None:
                     await self.before_send()
                 # No retry of this potentially billable POST, including on timeouts.

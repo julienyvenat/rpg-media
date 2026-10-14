@@ -194,7 +194,7 @@ def test_concurrent_calls_keep_receipts_on_results():
 def test_before_send_revocation_after_preflight_emits_no_post(code):
     provider, calls = setup(free=False)
     async def before_send():
-        assert [call.url.path for call in calls] == ["/api/v1/models", "/api/v1/key"]
+        assert [call.url.path for call in calls] == ["/api/v1/models", "/api/v1/key", "/api/v1/key"]
         raise ProviderError(code)
     provider.before_send = before_send
     with pytest.raises(ProviderError, match=code):
@@ -219,3 +219,45 @@ def test_free_overspend_retains_verified_cost_on_error():
         run(provider)
     assert exc.value.known_cost_usd == Decimal("0.2")
     assert exc.value.receipt_id == "gen-voice"
+
+
+@pytest.mark.parametrize("approved,remaining", [("4", "5"), ("5", "4"), ("5", "0"), ("NaN", "5")])
+def test_paid_key_caps_above_profile_or_remaining_segment_budget_refuse_before_post(approved, remaining):
+    provider, calls = setup(free=False)
+    provider.approved_limit_usd = Decimal(approved)
+    provider.remaining_budget_usd = Decimal(remaining)
+    with pytest.raises(ProviderError, match="personal_key_limit_exceeded"):
+        run(provider)
+    assert not any(call.method == "POST" for call in calls)
+
+
+def test_profile_read_only_validation_checks_key_cap():
+    provider, calls = setup(free=False)
+    provider.approved_limit_usd = Decimal("4")
+    provider.remaining_budget_usd = Decimal("4")
+    with pytest.raises(ProviderError, match="personal_key_limit_exceeded"):
+        asyncio.run(provider.validate_model())
+    assert all(call.method == "GET" for call in calls)
+
+
+def test_paid_key_is_rechecked_before_final_callback_and_post():
+    key_calls = [0]
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": MODEL,
+                "architecture": {"output_modalities": ["speech"]},
+                "pricing": {"prompt": "0.1", "completion": "0", "request": "0"}}]})
+        assert req.url.path.endswith("/key")
+        key_calls[0] += 1
+        return httpx.Response(200, json={"data": {"limit": 20 if key_calls[0] > 1 else 5, "limit_remaining": 5}})
+    async def before_send():
+        pytest.fail("Oversized remote key cap must stop before final authorization and POST")
+    provider = OpenRouterSpeechProvider(api_key="secret", model=MODEL, free=False,
+        transport=httpx.MockTransport(handler), before_send=before_send,
+        approved_limit_usd=Decimal("5"), remaining_budget_usd=Decimal("5"))
+    with pytest.raises(ProviderError, match="personal_key_limit_exceeded"):
+        run(provider)
+    assert len([call for call in calls if call.url.path.endswith("/key")]) == 2
+    assert not any(call.method == "POST" for call in calls)
