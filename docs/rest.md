@@ -7,7 +7,9 @@ OpenAPI : `/api/openapi.json`, documentation : `/api/docs`.
 `POST /api/v1/images` exige `media:generate` et un objet `image` avec type,
 prompt, dimensions, lang en/fr (en par défaut), plus provider, campaign_ref,
 universe_ref, style_id et provenance optionnels. Provider par défaut
-`openrouter-image`, avec clé et modèle OpenRouter configurés. Exemple de corps :
+`openrouter-image`, avec clé et liste de modèles approuvés configurées ; le
+modèle est résolu par campagne puis par opérateur. Le champ optionnel `model`
+ne peut choisir qu’un modèle de cette liste. Exemple de corps :
 
 ```json
 {"image":{"type":"portrait","prompt":"Un dragon","width":1024,"height":1024,"lang":"fr"},"campaign_ref":"campaign/demo"}
@@ -76,10 +78,15 @@ test sans réseau, choisir explicitement `provider: "fake-image"`, ou
 `provider: "fake-speech"` avec `speech.format: "wav"`. Le format MP3 est
 refusé par la fixture vocale, sans conversion implicite.
 
-Registre : fake-image/fake-speech disponibles sur sélection explicite ; openrouter-image,
-openai-image, gemini-image activés avec leur clé d'environnement et
-MEDIA_OPENROUTER_IMAGE_MODEL, MEDIA_OPENAI_IMAGE_MODEL,
-MEDIA_GEMINI_IMAGE_MODEL respectivement. Aucun modèle image distant implicite.
-openai-speech activé avec OPENAI_API_KEY (MEDIA_OPENAI_SPEECH_MODEL, tts-1 par
-défaut). Les règles de coût continuent de refuser toute borne inconnue ;
-configurer une clé ne déclenche aucun appel.
+Registre : fake-image/fake-speech disponibles sur sélection explicite. Images
+réelles : `openrouter-image`, clé `OPENROUTER_API_KEY`, liste CSV obligatoire
+`MEDIA_OPENROUTER_FREE_IMAGE_MODELS` et défaut `MEDIA_OPENROUTER_IMAGE_MODEL`
+(optionnel, premier de la liste sinon). Toute autre sélection réelle est refusée.
+Les adaptateurs openai-image/gemini-image restent présents si configurés pour
+compatibilité, mais ne sont pas autorisés par la politique image gratuite.
+openai-speech reste activé avec OPENAI_API_KEY (MEDIA_OPENAI_SPEECH_MODEL,
+tts-1 par défaut). Les règles de coût continuent de refuser toute borne inconnue.
+
+`GET /api/v1/campaigns/{id}/media-policy` exige `media:read` et une appartenance
+actuelle. `PATCH` exige `media:generate` et un MJ humain courant ou le joueur
+responsable. Corps et règles : [politique campagne](campaign-policy.md).

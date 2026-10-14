@@ -15,11 +15,11 @@ from pydantic import Field, ValidationError
 
 from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, job_view, styles_view
 from rpg_media.core.identity import require_scope
-from rpg_media.core.jobs import JobError
+from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.observability import LOGGER
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles'}
+TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -69,7 +69,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
                 await queue.stop()
                 store.close()
 
-    server = MCPServer('rpg-media', instructions='Générer uniquement quand le MJ a besoin d’un média. Gratuité et disponibilité non garanties ; coûts inconnus refusés. Les fournisseurs fake produisent des fixtures, pas une narration.',lifespan=lifespan,middleware=[normalize_tool_errors])
+    server = MCPServer('rpg-media', instructions='Générer uniquement quand le MJ a besoin d’un média. Images approuvées gratuites, disponibilité et délai best effort, aucun repli payant ; coûts inconnus refusés. Les fournisseurs fake produisent des fixtures, pas une narration.',lifespan=lifespan,middleware=[normalize_tool_errors])
 
     def http_request(ctx):
         try:
@@ -130,7 +130,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return {'service':'rpg-media','version':'0.1.0'}
         return await invoke(ctx,'service_info',operation)
 
-    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images ; défaut openrouter-image. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
+    @server.tool(description='Demander portrait/scène/battlemap/couverture quand le MJ le juge utile. body identique au POST REST images ; défaut campagne puis opérateur, modèles approuvés OpenRouter. Retourne un job avec fournisseur et estimation EUR ; coût inconnu refusé, gratuité non garantie. fake-image est une fixture.')
     async def generate_image(body:ImageGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))
@@ -170,5 +170,17 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             principal(ctx,'media:read')
             return styles_view(queue,universe_ref,type,lang,limit,offset)
         return await invoke(ctx,'list_styles',operation)
+
+    @server.tool(description='Lire les modèles image par défaut et le responsable d’une campagne ; appartenance actuelle vérifiée au hub. Gratuité seulement best effort.')
+    async def get_campaign_media_policy(campaign_ref:Annotated[str,Field(pattern=r"^campaign/[a-zA-Z0-9_-]+$",max_length=200)],ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.get_policy(campaign_ref,principal(ctx,'media:read'))
+        return await invoke(ctx,'get_campaign_media_policy',operation)
+
+    @server.tool(description='Modifier le défaut image approuvé et gratuit : MJ courant ou joueur responsable. Seul le MJ humain peut désigner un joueur membre actuel ; null rétablit le défaut opérateur.')
+    async def update_campaign_media_policy(campaign_ref:Annotated[str,Field(pattern=r"^campaign/[a-zA-Z0-9_-]+$",max_length=200)],body:CampaignPolicyPatch,ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.patch_policy(campaign_ref,body,principal(ctx,'media:generate'))
+        return await invoke(ctx,'update_campaign_media_policy',operation)
 
     return server

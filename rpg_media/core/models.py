@@ -47,3 +47,9 @@ class BudgetReservation(SQLModel, table=True):
     estimated_eur_micros: int
     actual_eur_micros: int | None = None
     status: str = "reserved"
+
+
+class CampaignMediaPolicy(SQLModel, table=True):
+    campaign_ref: str = Field(primary_key=True)
+    responsible_sub: str | None = None
+    image_model: str | None = None

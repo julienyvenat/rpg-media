@@ -14,7 +14,10 @@ jamais dérivés du jeton ; l'émetteur dev exige `MEDIA_DEVELOPMENT=true`.
 `POST /api/v1/images` et `/api/v1/speech` ainsi que les outils MCP créent
 des jobs ; voir [API et configuration](docs/rest.md). Les fournisseurs par
 défaut sont `openrouter-image` et `openai-speech` (MP3), avec refus si leur
-configuration manque. Les fixtures exigent un choix explicite de provider.
+configuration manque. Les images utilisent un modèle gratuit approuvé par Julien,
+défini par campagne ou par opérateur : [politique campagne](docs/campaign-policy.md).
+Génération best effort, disponible sans garantie de délai ni de réussite, sans
+repli payant. Les fixtures exigent un choix explicite de provider.
 Les coûts inconnus restent refusés avant appel, même avec une clé configurée.
 
 ## Installation

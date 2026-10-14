@@ -15,9 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, text
 from sqlmodel import Session, SQLModel, select
 
-from rpg_media.providers.images import ImageProvider, ImageRequest, ProviderError
+from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
+from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.speech import SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
-from .models import BudgetReservation, Job
+from .models import BudgetReservation, CampaignMediaPolicy, Job
 from .storage import AssetStore
 from .styles import StyleCatalog
 
@@ -33,6 +34,7 @@ class Generation(BaseModel):
     image: ImageRequest | None = None
     speech: SpeechRequest | None = None
     provider: str = Field(min_length=1, max_length=100)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
     universe_ref: str | None = Field(default=None, max_length=300)
     style_id: str | None = Field(default=None, max_length=200)
@@ -60,7 +62,15 @@ class Generation(BaseModel):
                     raise ValueError("Invalid attribution")
         if (self.provenance.get("source_ref") or "").startswith("rules:") and not self.provenance.get("edition_id"):
             raise ValueError("Rules provenance requires edition")
+        if self.speech is not None and self.model is not None:
+            raise ValueError("Image model override only")
         return self
+
+
+class CampaignPolicyPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image_model: str | None = Field(default=None, min_length=1, max_length=200)
+    responsible_sub: str | None = Field(default=None, pattern=r"^user/[a-zA-Z0-9_-]+$", max_length=200)
 
 
 @dataclass(frozen=True)
@@ -133,6 +143,78 @@ class JobQueue:
             raise JobError("hub_unavailable") from None
         if current != expected:
             raise JobError("forbidden")
+        return current
+
+    def image_policy(self, campaign):
+        with Session(self.store.engine) as session:
+            return session.get(CampaignMediaPolicy, campaign) if campaign else None
+
+    def policy_view(self, campaign):
+        policy = self.image_policy(campaign)
+        default = getattr(self.providers, "default_image_model", None)
+        return {"campaign_ref": campaign, "responsible_sub": policy.responsible_sub if policy else None,
+                "image_model": policy.image_model if policy else None,
+                "effective_image_model": (policy.image_model if policy else None) or default,
+                "approved_image_models": list(getattr(self.providers, "image_models", ())),
+                "best_effort": True}
+
+    async def get_policy(self, campaign, principal):
+        if "media:read" not in principal.get("scope", []):
+            raise JobError("forbidden")
+        await self.authorize(principal, campaign)
+        return self.policy_view(campaign)
+
+    async def approved_image_provider(self, model, *, verify_free=False):
+        if model not in getattr(self.providers, "image_models", ()):
+            raise JobError("model_not_approved")
+        provider = self.providers.get(image_provider_key(model))
+        if not isinstance(provider, OpenRouterImageProvider) or provider.model != model:
+            raise JobError("provider_unavailable")
+        if verify_free:
+            await provider.validate_free_model()
+        return provider
+
+    async def patch_policy(self, campaign, patch, principal):
+        if principal.get("token_use") != "user":
+            raise JobError("forbidden")
+        role = await self.authorize(principal, campaign, submitting=True)
+        policy = self.image_policy(campaign)
+        if role != "gm" and (not policy or policy.responsible_sub != principal["sub"]):
+            raise JobError("forbidden")
+        if "responsible_sub" in patch.model_fields_set:
+            if role != "gm":
+                raise JobError("forbidden")
+            if patch.responsible_sub is not None:
+                target = {"sub": patch.responsible_sub, "token_use": "user", "campaigns": {campaign: "player"}}
+                await self.authorize(target, campaign)
+        if "image_model" in patch.model_fields_set and patch.image_model is not None:
+            await self.approved_image_provider(patch.image_model, verify_free=True)
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            policy = session.get(CampaignMediaPolicy, campaign) or CampaignMediaPolicy(campaign_ref=campaign)
+            # Recheck persisted delegation under the write lock.
+            if role != "gm" and policy.responsible_sub != principal["sub"]:
+                raise JobError("forbidden")
+            for key in patch.model_fields_set:
+                setattr(policy, key, getattr(patch, key))
+            session.add(policy)
+            session.commit()
+        return self.policy_view(campaign)
+
+    async def resolve_generation(self, generation):
+        if generation.image is None:
+            return generation
+        provider = self.providers.get(generation.provider)
+        if isinstance(provider, FakeImageProvider) and generation.model is None:
+            return generation
+        if generation.provider != "openrouter-image":
+            raise JobError("provider_unavailable" if provider is None else "model_not_approved")
+        policy = self.image_policy(generation.campaign_ref)
+        model = generation.model or (policy.image_model if policy else None) or getattr(self.providers, "default_image_model", None)
+        if model is None:
+            raise JobError("provider_unavailable")
+        await self.approved_image_provider(model)
+        return generation.model_copy(update={"provider": image_provider_key(model), "model": model})
 
     def prepared(self, generation: Generation, principal):
         provider = self.providers.get(generation.provider)
@@ -170,6 +252,7 @@ class JobQueue:
 
     async def submit(self, generation: Generation, principal: dict) -> Job:
         await self.authorize(principal, generation.campaign_ref, submitting=True)
+        generation = await self.resolve_generation(generation)
         provider, requests, payload, fingerprint = self.prepared(generation, principal)
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
@@ -271,6 +354,9 @@ class JobQueue:
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
             speech=payload.get("kind")=="speech"
+            if not speech and not isinstance(provider, FakeImageProvider):
+                if payload["model"] not in getattr(self.providers, "image_models", ()) or not isinstance(provider, OpenRouterImageProvider):
+                    raise JobError("model_not_approved")
             requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
                       else [ImageRequest.model_validate(payload["image"])])
             segment_bounds=[self.limits.euros(provider.cost_upper_bound(request),"USD") for request in requests]

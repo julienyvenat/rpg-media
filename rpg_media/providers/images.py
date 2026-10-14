@@ -225,7 +225,7 @@ class OpenRouterImageProvider(RemoteImageProvider):
         super().__init__(**kwargs)
         self.estimated_cost = Decimal("0")
 
-    async def generate(self, request):
+    async def validate_free_model(self):
         try:
             catalogue = await self.json_request("GET","https://openrouter.ai/api/v1/models?output_modalities=image")
             model = next(m for m in catalogue["data"] if m["id"] == self.model)
@@ -237,6 +237,15 @@ class OpenRouterImageProvider(RemoteImageProvider):
             if (not isinstance(pricing, dict) or not required_prices.issubset(pricing)
                     or any(Decimal(str(value)) != 0 for value in pricing.values())):
                 raise ProviderError("cost_not_free")
+            return modalities
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("invalid_provider_response") from None
+
+    async def generate(self, request):
+        try:
+            modalities = await self.validate_free_model()
             body = {"model":self.model,"messages":[{"role":"user","content":request.prompt}],
                     "modalities":["image"] if "text" not in modalities else ["image","text"],
                     "image_config":{"aspect_ratio":aspect_ratio(request)},

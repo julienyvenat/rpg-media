@@ -252,3 +252,14 @@ Hors v1 : UI de gestion, vidéo, musique, clonage vocal, retouche d'images,
 stockage S3, Postgres opérationnel, workers distribués, publication ou
 suppression à distance, déploiement et DNS. Les données persistantes devront
 être sauvegardées avec la base et les fichiers ensemble.
+
+## Décision image campagne — 2026-10-14
+
+Les modèles image réels sont les modèles gratuits OpenRouter approuvés par
+Julien dans une liste opérateur explicite ; aucun repli payant. Le MJ courant
+ou un joueur responsable désigné définit le modèle par défaut de la campagne.
+Liste vide : refus sûr. Génération best effort, sans garantie de disponibilité
+ni de délai ; modèle figé au job et preuve de prix nuls au catalogue courant
+avant génération. REST et MCP partagent la politique et les contrôles hub.
+Voir [contrat détaillé](campaign-policy.md). La voix reste dans son périmètre
+antérieur en attendant une décision spécifique.

@@ -105,7 +105,7 @@ def test_stdio_real_protocol_and_safe_unique_invocation_logs(tmp_path):
                 async with ClientSession(reader,writer) as session:
                     await session.initialize()
                     tools=await session.list_tools()
-                    assert {t.name for t in tools.tools}=={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles'}
+                    assert {t.name for t in tools.tools}=={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy'}
                     assert not (await session.call_tool('service_info',{})).is_error
                     failed=await session.call_tool('list_styles',{})
                     assert failed.is_error and failed.structured_content['error']['code']=='unauthorized'
@@ -148,6 +148,7 @@ def test_configured_default_openrouter_job_shared_rest_mcp(rest, monkeypatch):
     client,key,_=rest
     monkeypatch.setenv('OPENROUTER_API_KEY','TEST_KEY')
     monkeypatch.setenv('MEDIA_OPENROUTER_IMAGE_MODEL','test/image:free')
+    monkeypatch.setenv('MEDIA_OPENROUTER_FREE_IMAGE_MODELS','test/image:free')
     providers=configured_providers()
     calls=[]
     encoded=base64.b64encode(image_png(1024)).decode()
@@ -159,7 +160,7 @@ def test_configured_default_openrouter_job_shared_rest_mcp(rest, monkeypatch):
                 'pricing':{'prompt':'0','completion':'0','request':'0','image':'0'}}]})
         return httpx.Response(200,json={'choices':[{'message':{'images':[
             {'image_url':{'url':'data:image/png;base64,'+encoded}}]}}],'usage':{'cost':0}})
-    providers['openrouter-image'].transport=httpx.MockTransport(reply)
+    providers['openrouter-image:test/image:free'].transport=httpx.MockTransport(reply)
     client.app.state.queue.providers=providers
     body={'image':{'type':'portrait','prompt':'A dragon','width':1024,'height':1024},
           'campaign_ref':'campaign/alpha'}

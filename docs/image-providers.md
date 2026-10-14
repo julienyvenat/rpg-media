@@ -2,15 +2,19 @@
 
 `ImageProvider` expose modèle, version de configuration, formats, estimation
 et génération asynchrone. `FakeImageProvider` renvoie un PNG déterministe sans
-réseau ni coût. Les adaptateurs OpenRouter, OpenAI et Gemini ne sont appelés
-par aucun endpoint à cette étape ; la tâche jobs ajoutera réservation de
-budget et contrôle d'appartenance avant chaque génération.
+réseau ni coût. Le worker réserve le budget et contrôle l’appartenance actuelle avant chaque
+génération. Les images réelles sont limitées aux modèles OpenRouter approuvés
+par l’opérateur ; les adaptateurs payants sont refusés par la politique image.
 
 OpenRouter reprend le contrat AIGM `chat/completions` : catalogue de modèles
 image, `modalities=["image"]` pour image seule, et `["image","text"]` sinon.
 Le routage exige des prix nuls pour prompt, réponse, requête et image ; aucun
 fallback payant. Un modèle absent, un tarif inconnu ou non nul est refusé.
-Le modèle est fourni par configuration, sans modèle gratuit inventé.
+Le modèle est fourni par configuration opérateur ou campagne, sans modèle
+gratuit inventé. La liste CSV `MEDIA_OPENROUTER_FREE_IMAGE_MODELS` est obligatoire
+pour chaque modèle réel. Le suffixe `:free` ne constitue aucune preuve.
+Le catalogue courant est vérifié avant chaque appel de génération, ainsi
+que lors de la sélection d’un défaut de campagne. Voir [politique campagne](campaign-policy.md).
 Voir [Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion)
 et [routage et plafonds de prix](https://openrouter.ai/docs/guides/routing/provider-selection).
 

@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlmodel import Session
 
 from rpg_media.core.auth import generate_principal, read_principal
-from rpg_media.core.jobs import Generation
+from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -26,6 +26,13 @@ class SpeechGeneration(Generation):
     speech: SpeechRequest
     image: None = None
     provider: str = Field(default="openai-speech",min_length=1,max_length=100)
+
+
+def campaign_reference(campaign_id):
+    import re
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,191}",campaign_id):
+        raise HTTPException(422)
+    return "campaign/"+campaign_id
 
 
 def timestamp(value):
@@ -67,6 +74,18 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    @app.get('/api/v1/campaigns/{campaign_id}/media-policy')
+    async def get_policy(campaign_id:str,response:Response,principal=Depends(read_principal)):
+        campaign=campaign_reference(campaign_id)
+        response.headers['Cache-Control']='no-store'
+        return await queue.get_policy(campaign,principal)
+
+    @app.patch('/api/v1/campaigns/{campaign_id}/media-policy')
+    async def patch_policy(campaign_id:str,body:CampaignPolicyPatch,response:Response,principal=Depends(generate_principal)):
+        campaign=campaign_reference(campaign_id)
+        response.headers['Cache-Control']='no-store'
+        return await queue.patch_policy(campaign,body,principal)
+
     @app.post('/api/v1/images',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def image(body:ImageGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)

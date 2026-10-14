@@ -33,3 +33,10 @@ chaque invocation stdio reçoit un nouvel UUID. stdout est réservé au protocol
 
 Voir [REST](rest.md) pour le registre des fournisseurs et la configuration
 du contrôle hub. Aucune exemption d'autorisation ou de budget pour les agents.
+
+## Politique campagne image
+
+`get_campaign_media_policy` et `update_campaign_media_policy` utilisent le
+même core que les GET/PATCH REST ; scopes `media:read`/`media:generate`,
+`campaign_ref` et corps `image_model`/`responsible_sub`. Voir
+[politique campagne](campaign-policy.md) pour délégation et refus sûr.
