@@ -53,11 +53,11 @@ def test_atomic_storage_deduplication_metadata_and_reopen(settings, png):
     assert not list(store.blobs.rglob(".asset-*"))
     store.close()
     reopened = AssetStore(settings)
-    loaded = reopened.get(first.id.split("/")[1], principal())
+    loaded = reopened.get(first.id.split("/")[1], principal(role='gm'))
     assert loaded.size_bytes == len(png) and loaded.cost_amount == Decimal("0.125")
     assert loaded.provenance["attribution"] == {"en":"Test", "fr":"Test"}
     assert loaded.created_at is not None
-    assert reopened.get(second.id.split("/")[1], principal()).provenance != loaded.provenance
+    assert reopened.get(second.id.split("/")[1], principal(role="gm")).provenance != loaded.provenance
     reopened.close()
 
 
@@ -129,7 +129,9 @@ def secured_client(settings, tmp_path, png):
     path=tmp_path/"jwks.json"
     path.write_text(json.dumps({"keys":[jwk]}))
     configured=replace(settings,development=True,issuer="urn:rpg:dev:local",jwks_file=path)
-    with TestClient(create_app(configured)) as client:
+    async def membership(actor,campaign):
+        return actor['campaigns'].get(campaign)
+    with TestClient(create_app(configured,membership=membership)) as client:
         asset=client.app.state.store.create(png,**metadata())
         yield client, private, asset
 
@@ -147,12 +149,12 @@ def test_private_file_etag_and_authorization_before_304(secured_client, png):
     client,key,asset=secured_client
     ident=asset.id.split("/")[1]
     path=f"/api/v1/assets/{ident}/file"
-    authorized=headers(key)
+    authorized=headers(key,role="gm")
     response=client.get(path,headers=authorized)
     assert response.status_code==200 and response.content==png
     assert response.headers["content-type"]=="image/png"
     assert response.headers["etag"]=='"'+hashlib.sha256(png).hexdigest()+'"'
-    assert response.headers["cache-control"].startswith("private")
+    assert response.headers["cache-control"]=="no-store"
     assert response.headers["x-content-type-options"]=="nosniff"
     etag={"If-None-Match":response.headers["etag"]}
     assert client.get(path,headers={**authorized,**etag}).status_code==304

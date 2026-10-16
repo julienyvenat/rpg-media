@@ -37,7 +37,7 @@ Aucun prompt image, identité interne ni credential dans la réponse.
 `GET /api/v1/assets/{uuid}` et `/file` exigent `media:read`. Les métadonnées
 n'exposent ni owner_sub, prompt, generation_parameters ou empreinte du job.
 Provenance complète préservée, coût explicite et URL relative de fichier.
-Métadonnées/jobs : Cache-Control no-store. Fichier : cache privé, Vary
+Métadonnées/jobs : Cache-Control no-store. Fichier : no-store, Vary
 Authorization et contrôle d'accès avant 304. Une URL seule ne donne pas accès.
 
 `GET /api/v1/assets` filtre par universe_ref, campaign_ref et type (portrait, scene,
@@ -94,3 +94,7 @@ actuelle. `PATCH` exige `media:generate` et un MJ humain courant ou le joueur
 responsable. Corps et règles : [politique campagne](campaign-policy.md).
 
 Modèles personnels images/voix : [association OpenRouter](personal-models.md), choix `personal_model_id` explicite, propriétaire humain seulement, facturation par le fournisseur au compte utilisateur. Défauts gratuits inchangés ; aucune garantie bancaire sur le plafond fournisseur.
+
+Publication MJ : `PATCH /api/v1/assets/{uuid}/visibility`, scope `media:generate`,
+version et reçu persistants ; [contrat et preuve hub réelle](visibility.md).
+Les lectures de campagne vérifient le hub et cachent tout asset non révélé aux joueurs, même au créateur.

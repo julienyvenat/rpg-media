@@ -26,6 +26,7 @@ class Asset(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     provenance: dict = Field(default_factory=dict, sa_column=Column(JSON))
     revealed: bool = False
+    visibility_version: int = 1
     generation_parameters: dict = Field(default_factory=dict, sa_column=Column(JSON))
 
 
@@ -55,3 +56,11 @@ class CampaignMediaPolicy(SQLModel, table=True):
     image_model: str | None = None
 
     speech_model: str | None = None
+
+
+class VisibilityReceipt(SQLModel, table=True):
+    actor_sub: str = Field(primary_key=True)
+    operation_id: str = Field(primary_key=True)
+    asset_id: str
+    request: dict = Field(sa_column=Column(JSON, nullable=False))
+    result: dict = Field(sa_column=Column(JSON, nullable=False))

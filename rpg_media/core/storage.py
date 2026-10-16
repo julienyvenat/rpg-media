@@ -24,7 +24,7 @@ def may_read(asset: Asset, principal: dict) -> bool:
     role = principal["campaigns"].get(asset.campaign_ref)
     if principal["token_use"] == "service":
         return role == "gm"
-    owner = asset.owner_sub == principal["sub"] and (asset.campaign_ref is None or role in ("player", "gm"))
+    owner = asset.owner_sub == principal["sub"] and asset.campaign_ref is None
     return (owner or role == "gm"
             or (role == "player" and asset.revealed))
 
@@ -48,6 +48,8 @@ class AssetStore:
         # Additive migration for assets created before speech parameters existed.
         with self.engine.begin() as connection:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+            if "visibility_version" not in {column["name"] for column in inspect(connection).get_columns("asset")}:
+                connection.execute(text("ALTER TABLE asset ADD COLUMN visibility_version INTEGER NOT NULL DEFAULT 1"))
             if "generation_parameters" not in {column["name"] for column in inspect(connection).get_columns("asset")}:
                 connection.execute(text("ALTER TABLE asset ADD COLUMN generation_parameters JSON NOT NULL DEFAULT '{}'"))
 
@@ -135,10 +137,9 @@ class AssetStore:
         if principal['token_use']=='service':
             visible=Asset.campaign_ref.in_(gm)
         else:
-            member=list(principal['campaigns'])
             players=[ref for ref,role in principal['campaigns'].items() if role=='player']
             visible=or_(Asset.campaign_ref.in_(gm),
-                and_(Asset.owner_sub==principal['sub'],or_(Asset.campaign_ref==None,Asset.campaign_ref.in_(member))),
+                and_(Asset.owner_sub==principal['sub'],Asset.campaign_ref==None),
                 and_(Asset.campaign_ref.in_(players),Asset.revealed==True))
         conditions=[visible]
         if universe_ref is not None:

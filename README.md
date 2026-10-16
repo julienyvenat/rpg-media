@@ -8,7 +8,7 @@ Une écriture binaire atomique précède l'insertion des métadonnées.
 
 `GET /api/v1/assets/{uuid}` et `/api/v1/assets/{uuid}/file` exigent un JWT
 destiné à `rpg-media` avec scope `media:read`. Les fichiers utilisent ETag,
-cache privé et 304 après autorisation. L'anonyme et les autres campagnes
+`no-store` et 304 après autorisation courante au hub. L'anonyme et les autres campagnes
 ne voient aucun asset privé. Clé publique JWKS et issuer sont configurés,
 jamais dérivés du jeton ; l'émetteur dev exige `MEDIA_DEVELOPMENT=true`.
 `POST /api/v1/images` et `/api/v1/speech` ainsi que les outils MCP créent
@@ -20,11 +20,14 @@ Génération best effort, disponible sans garantie de délai ni de réussite, sa
 repli payant. Les fixtures exigent un choix explicite de provider.
 Les coûts inconnus restent refusés avant appel, même avec une clé configurée.
 
+La publication ou révocation MJ utilise `PATCH /api/v1/assets/{uuid}/visibility`
+et MCP `set_asset_visibility` : [contrat, migration et preuves](docs/visibility.md).
+
 ## Installation
 
 ```sh
 python3.10 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
+.venv/bin/pip install -e ".[dev,integration]"
 .venv/bin/pytest
 .venv/bin/rpg-media serve      # http://127.0.0.1:8000 : /healthz, /api/docs, /mcp
 .venv/bin/rpg-media mcp        # MCP en stdio

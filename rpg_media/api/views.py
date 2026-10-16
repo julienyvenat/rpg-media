@@ -27,6 +27,7 @@ class AssetView(BaseModel):
     created_at: str
     provenance: dict
     revealed: bool
+    visibility_version: int
     url: str
 
 

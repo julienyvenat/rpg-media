@@ -11,9 +11,10 @@ from .jobs import JobError
 
 
 class HubMembership:
-    def __init__(self, origin="https://hub.jdr.yvenat.eu", token_file=None, *, transport=None):
+    def __init__(self, origin="https://hub.jdr.yvenat.eu", token_file=None, *, transport=None, development=False):
         url=urlsplit(origin)
-        if url.scheme!="https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
+        loopback = development and url.scheme == 'http' and url.hostname in ('localhost','127.0.0.1','::1')
+        if (url.scheme != 'https' and not loopback) or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
             raise ValueError("Invalid hub origin")
         self.origin,self.token_file,self.transport=origin,Path(token_file) if token_file else None,transport
 

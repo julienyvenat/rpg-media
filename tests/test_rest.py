@@ -50,11 +50,11 @@ def test_post_poll_safe_metadata_and_cache_membership(rest):
     done=client.get(location,headers=headers(key))
     assert done.status_code==200 and done.json()['status']=='done'
     asset_id=done.json()['asset_ids'][0].removeprefix('asset/')
-    view=client.get('/api/v1/assets/'+asset_id,headers=headers(key)).json()
+    view=client.get('/api/v1/assets/'+asset_id,headers=headers(key,sub='user/gm',role='gm')).json()
     assert view['url'].endswith('/file') and 'generation_parameters' not in view
     assert 'PRIVATE_STORY' not in json.dumps(view)
     assert client.post('/api/v1/images',json=image_request(),headers=auth).json()['id']==first.json()['id']
-    assert len(calls)==4  # submit, worker, per-segment, cache submit
+    assert len(calls)==5  # submit, worker, per-segment, metadata membership, cache submit
     async def excluded(*args):
         return None
     client.app.state.queue.membership=excluded
@@ -87,9 +87,9 @@ def test_list_filters_visibility_before_count_and_pagination(rest,png):
         store.create(png,**metadata(**{'universe_ref':'codex:universe/alpha','generation_parameters':{'request':{'prompt':'SECRET'}},**changes}))
     url='/api/v1/assets?universe_ref=codex:universe/alpha&type=portrait&limit=1'
     result=client.get(url,headers=headers(key)).json()
-    assert result['total']==2 and len(result['items'])==1 and result['limit']==1 and result['offset']==0
+    assert result['total']==1 and len(result['items'])==1 and result['limit']==1 and result['offset']==0
     second=client.get(url+'&offset=1',headers=headers(key)).json()
-    assert second['total']==2 and second['items'][0]['id']!=result['items'][0]['id']
+    assert second['total']==1 and second['items']==[]
     assert 'SECRET' not in json.dumps(result) and 'private secret prompt' not in json.dumps(second)
     assert client.get(url,headers=headers(key,sub='user/gm',role='gm')).json()['total']==3
     machine=headers(key,sub='service/media',token_use='service',roles=['service'],role='gm')

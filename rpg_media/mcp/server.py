@@ -17,10 +17,11 @@ from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, j
 from rpg_media.core.identity import require_scope
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
+from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.observability import LOGGER
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -111,7 +112,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
         except Exception as exc:
             details=[]
             if isinstance(exc,HTTPException):
-                code={401:'unauthorized',403:'forbidden',404:'not_found'}.get(exc.status_code,'validation_error')
+                code={401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict',503:'service_unavailable'}.get(exc.status_code,'validation_error')
             elif isinstance(exc,(JobError,ProviderError)):
                 reason=exc.code
                 code=('forbidden' if reason=='forbidden' else 'service_unavailable' if reason in ('hub_unavailable','provider_unavailable','personal_models_disabled')
@@ -158,11 +159,15 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
     async def get_asset(ident:UUID,ctx:Context,lang:Literal['en','fr']='en') -> CallToolResult:
         async def operation():
             actor=principal(ctx,'media:read')
-            asset=store.get(str(ident),actor)
-            if asset is None:
-                raise HTTPException(404)
+            asset=await queue.visibility.get(str(ident),actor)
             return asset_view(asset,lang,actor)
         return await invoke(ctx,'get_asset',operation)
+
+    @server.tool(description='Révéler ou révoquer un asset dans sa campagne : MJ actuel uniquement, version et opération idempotente, mêmes droits que REST.')
+    async def set_asset_visibility(ident:UUID,body:VisibilityChange,ctx:Context) -> CallToolResult:
+        async def operation():
+            return await queue.visibility.change(str(ident),body,principal(ctx,'media:generate'))
+        return await invoke(ctx,'set_asset_visibility',operation)
 
     @server.tool(description='Choisir un style et un format d’image avant génération, par univers/type, FR/EN. Catalogue identique à REST ; noms, versions et dimensions, sans template secret. Le style ne garantit ni disponibilité ni coût.')
     async def list_styles(ctx:Context,universe_ref:Annotated[str|None,Field(max_length=300)]=None,

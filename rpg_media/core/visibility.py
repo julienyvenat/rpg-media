@@ -1,0 +1,91 @@
+"""Campaign publication with fresh authority and durable idempotent receipts."""
+from copy import deepcopy
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from sqlmodel import Session
+
+from .identity import require_scope
+from .jobs import JobError
+from .models import Asset, VisibilityReceipt
+
+
+class VisibilityChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    revealed: StrictBool
+    operation_id: UUID
+    expected_version: StrictInt = Field(ge=1)
+
+
+class AssetVisibility:
+    def __init__(self, store, queue):
+        self.store, self.queue = store, queue
+
+    async def current(self, principal, campaign):
+        try:
+            return await self.queue.membership(principal, campaign)
+        except JobError:
+            raise
+        except Exception:
+            raise JobError('hub_unavailable') from None
+
+    async def read_actor(self, principal):
+        """Refresh campaign claims before filtering, counting and pagination."""
+        result = deepcopy(principal)
+        result['campaigns'] = {}
+        for campaign, claimed in principal.get('campaigns', {}).items():
+            if await self.current(principal, campaign) == claimed:
+                result['campaigns'][campaign] = claimed
+        return result
+
+    async def get(self, ident, principal):
+        actor = await self.read_actor(principal)
+        asset = self.store.get(ident, actor)
+        if asset is None:
+            raise HTTPException(404)
+        return asset
+
+    async def change(self, ident, body, principal):
+        try:
+            require_scope(principal, 'media:generate')
+        except PermissionError:
+            raise HTTPException(403) from None
+        asset_id = 'asset/' + str(UUID(str(ident)))
+        with Session(self.store.engine) as session:
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.campaign_ref is None:
+                raise HTTPException(404)
+            campaign = asset.campaign_ref
+        claimed = principal.get('campaigns', {}).get(campaign)
+        if claimed not in ('gm', 'player'):
+            raise HTTPException(404)
+        current = await self.current(principal, campaign)
+        if current != claimed:
+            raise HTTPException(404)
+        if claimed != 'gm':
+            raise HTTPException(403)
+        request = body.model_dump(mode='json')
+        operation = str(body.operation_id)
+        # SQLite serialization makes version check, receipt and publication indivisible.
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+            receipt = session.get(VisibilityReceipt, (principal['sub'], operation))
+            if receipt:
+                if receipt.asset_id != asset_id or receipt.request != request:
+                    raise HTTPException(409)
+                return deepcopy(receipt.result)
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.campaign_ref != campaign:
+                raise HTTPException(404)
+            if asset.visibility_version != body.expected_version:
+                raise HTTPException(409)
+            asset.revealed = body.revealed
+            asset.visibility_version += 1
+            result = {'asset_ref': 'media:' + asset_id, 'revealed': asset.revealed,
+                      'visibility_version': asset.visibility_version, 'operation_id': operation}
+            session.add(asset)
+            session.add(VisibilityReceipt(actor_sub=principal['sub'], operation_id=operation,
+                asset_id=asset_id, request=request, result=result))
+            session.commit()
+            return result

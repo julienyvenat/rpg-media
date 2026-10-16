@@ -126,6 +126,8 @@ class JobQueue:
     def __init__(self, store: AssetStore, providers: dict[str, ImageProvider | SpeechProvider], *,
                  membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None, voices=None):
         self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
+        from .visibility import AssetVisibility
+        self.visibility = AssetVisibility(store, self)
         self.styles = styles or StyleCatalog()
         self.voices = voices or VoiceCatalog()
         self.cipher = credential_cipher()

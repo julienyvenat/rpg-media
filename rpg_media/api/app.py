@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     store = AssetStore(settings)
     queue=JobQueue(store,configured_providers() if providers is None else providers,
         membership=membership if membership is not None else HubMembership(
-            os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE')),
+            os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),development=settings.development),
         limits=limits if limits is not None else Limits.from_env())
     identity=IdentityVerifier(settings)
     mcp = create_mcp(queue,store,identity)
@@ -79,6 +79,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         except Exception:
             response = error(request, 500)
         response.headers["X-Request-ID"] = request_id
+        if request.url.path.startswith(("/api/v1/", "/mcp")):
+            response.headers["Cache-Control"] = "no-store"
         LOGGER.info("HTTP request completed", extra={"event":"http_request", "request_id":request_id,
                     "method":request.method, "route":getattr(request.scope.get("route"),"path","unmatched"),
                     "status":response.status_code, "duration_ms":round((perf_counter()-start)*1000,3)})
@@ -110,26 +112,23 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     def healthz():
         return {"status": "ok", "service": "rpg-media"}
 
-    def asset_for(ident, principal):
-        asset = store.get(ident, principal)
-        if asset is None:
-            raise HTTPException(404)
-        return asset
+    async def asset_for(ident, principal):
+        return await queue.visibility.get(ident, principal)
 
     @app.get("/api/v1/assets/{ident}",response_model=AssetView)
-    def asset_metadata(ident: UUID, response:Response, lang:Literal['en','fr']='en', principal: dict = Depends(read_principal)):
-        asset = asset_for(str(ident), principal)
+    async def asset_metadata(ident: UUID, response:Response, lang:Literal['en','fr']='en', principal: dict = Depends(read_principal)):
+        asset = await asset_for(str(ident), principal)
         response.headers['Cache-Control']='no-store'
         return asset_view(asset,lang,principal)
 
     @app.get("/api/v1/assets/{ident}/file")
-    def asset_file(ident: UUID, request: Request, principal: dict = Depends(read_principal)):
-        asset = asset_for(str(ident), principal)
+    async def asset_file(ident: UUID, request: Request, principal: dict = Depends(read_principal)):
+        asset = await asset_for(str(ident), principal)
         path = store.blob_path(asset)
         if not path.is_file():
             raise HTTPException(404)
         etag = '"'+asset.content_sha256+'"'
-        headers = {"ETag":etag, "Cache-Control":"private, max-age=3600", "Vary":"Authorization",
+        headers = {"ETag":etag, "Cache-Control":"no-store", "Vary":"Authorization",
                    "X-Content-Type-Options":"nosniff"}
         candidates = request.headers.get("If-None-Match", "").split(",")
         if any(value.strip().removeprefix("W/") in (etag,"*") for value in candidates):

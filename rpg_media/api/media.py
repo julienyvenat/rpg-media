@@ -11,6 +11,7 @@ from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
+from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
@@ -135,13 +136,19 @@ def register_routes(app, queue, store):
         response.headers['Cache-Control']='no-store'
         return job_view(result,queue)
 
+    @app.patch('/api/v1/assets/{ident}/visibility')
+    async def set_visibility(ident:UUID,body:VisibilityChange,response:Response,principal=Depends(generate_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await queue.visibility.change(str(ident),body,principal)
+
     @app.get('/api/v1/assets',response_model=AssetPage)
-    def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
+    async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
                type:Literal['portrait','scene','battlemap','cover','voice']|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
-        items,total=store.list(principal,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,limit=limit,offset=offset)
+        actor = await queue.visibility.read_actor(principal)
+        items,total=store.list(actor,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,limit=limit,offset=offset)
         response.headers['Cache-Control']='no-store'
         return {"items":[asset_view(asset,lang,principal) for asset in items],"total":total,"limit":limit,"offset":offset}
 

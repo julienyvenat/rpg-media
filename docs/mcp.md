@@ -42,3 +42,7 @@ même core que les GET/PATCH REST ; scopes `media:read`/`media:generate`,
 [politique campagne](campaign-policy.md) pour délégation et refus sûr.
 
 Modèles personnels images/voix : [association OpenRouter](personal-models.md), choix `personal_model_id` explicite, propriétaire humain seulement, facturation par le fournisseur au compte utilisateur. Défauts gratuits inchangés ; aucune garantie bancaire sur le plafond fournisseur.
+
+`set_asset_visibility(ident, body)` partage le service REST de
+[publication de campagne](visibility.md). `get_asset` expose `visibility_version`
+et vérifie le rôle actuel au hub ; joueur de campagne : assets révélés seulement.

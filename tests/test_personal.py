@@ -412,6 +412,10 @@ def test_paid_asset_cost_private_to_owner_across_rest_mcp(rest,png,parameters):
     client,key,_=rest
     asset=client.app.state.store.create(png,**metadata(cost_currency='USD',generation_parameters=parameters))
     ident=asset.id.removeprefix('asset/')
+    from uuid import uuid4
+    published=client.patch('/api/v1/assets/'+ident+'/visibility',headers=headers(key,sub='user/gm',role='gm',scope='media:generate'),
+        json={'revealed':True,'operation_id':str(uuid4()),'expected_version':1})
+    assert published.status_code==200
     owner=client.get('/api/v1/assets/'+ident,headers=headers(key)).json()
     assert owner['cost_amount']=='0.125000' and owner['cost_status']=='known'
     for auth in (headers(key,sub='user/bob',role='gm'),headers(key,sub='service/table',role='gm',token_use='service',roles=['service'])):
