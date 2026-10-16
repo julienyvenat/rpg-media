@@ -11,7 +11,12 @@ ARG RPG_GID=10001
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     MEDIA_DATA_DIR=/var/media MEDIA_DATABASE_URL=sqlite:////var/media/media.sqlite
 COPY --from=builder /wheels /wheels
-RUN python -m pip install --no-index --find-links=/wheels rpg-media \
+# rpg-kit: vendored wheel pinned by sha256, installed by exact path (never resolved by name).
+COPY vendor/rpg_kit-0.1.0-py3-none-any.whl /vendor/
+RUN echo "f61960b7f0393721087d67074f41002c3f7770ec6dee3490384002ec7b16dfc9  /vendor/rpg_kit-0.1.0-py3-none-any.whl" | sha256sum -c - \
+    && python -m pip install --no-index --find-links=/wheels rpg-media \
+    && python -m pip install --no-index --no-deps --force-reinstall /vendor/rpg_kit-0.1.0-py3-none-any.whl \
+    && python -c "import shutil; shutil.rmtree('/wheels'); shutil.rmtree('/vendor')" \
     && groupadd --gid ${RPG_GID} rpg \
     && useradd --create-home --uid ${RPG_UID} --gid ${RPG_GID} rpg \
     && mkdir -p /var/media && chown rpg:rpg /var/media
