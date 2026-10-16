@@ -24,7 +24,8 @@ def real_hub(tmp_path):
     runtime=Path(os.environ.get('MEDIA_TEST_HUB_PYTHON',sys.executable))
     assert runtime.exists(), 'Real hub runtime required; set MEDIA_TEST_HUB_PYTHON'
     folder=tmp_path/'hub'
-    folder.mkdir()
+    # rpg-kit refuses a token file whose directory is group/other writable (umask 002).
+    folder.mkdir(mode=0o700)
     env=dict(os.environ,PYTHONPATH=str(root/'rpg-hub'))
     with (tmp_path/'hub.log').open('w') as log:
         proc=subprocess.Popen([str(runtime),str(Path(__file__).parent/'support/visibility_hub.py'),str(folder)],
@@ -97,3 +98,16 @@ def test_real_job_publish_revoke_exclusion_machine_and_outage(real_hub,settings,
         proc.terminate();proc.wait(timeout=10)
         assert client.get(path,headers=auth['admin']).status_code==503
         assert client.patch(path+'/visibility',headers=auth['admin'],json=body).status_code==503
+
+
+def test_real_hub_active_check_without_campaign(real_hub):
+    """Unscoped account check against the real hub (campaign_ref '' in its answer)."""
+    proc,hub,command=real_hub
+    import jwt
+    membership=HubMembership(hub['origin'],hub['token_file'],development=True)
+    alice=jwt.decode(hub['tokens']['alice'],options={'verify_signature':False})['sub']
+    assert asyncio.run(membership({'sub':alice},None))=='active'
+    assert asyncio.run(membership({'sub':alice},hub['campaign']))=='player'
+    command('exclude')
+    assert asyncio.run(membership({'sub':alice},hub['campaign'])) is None
+    assert asyncio.run(membership({'sub':alice},None))=='active'

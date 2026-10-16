@@ -181,3 +181,50 @@ def test_hub_failure_is_closed_and_nonactive_is_denied(tmp_path,status,body):
     else:
         with pytest.raises(JobError,match='hub_unavailable'):
             asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))
+
+
+def hub_like(request):
+    """Answer like rpg-hub: a missing campaign_ref query defaults to '' and is echoed as ''."""
+    campaign=request.url.params.get('campaign_ref','')
+    return httpx.Response(200,json={'subject':request.url.params['subject'],'campaign_ref':campaign,
+                                    'active':True,'role':'gm' if campaign else None})
+
+
+def test_hub_active_check_without_campaign_matches_hub_empty_campaign_ref(tmp_path):
+    token=tmp_path/'hub.token'
+    token.write_text('PRIVATE_TOKEN')
+    token.chmod(0o600)
+    seen=[]
+    def reply(request):
+        seen.append(request)
+        return hub_like(request)
+    check=HubMembership(token_file=token,transport=httpx.MockTransport(reply))
+    # The hub never returns campaign_ref null: '' means "no campaign" (identity-check contract).
+    assert asyncio.run(check({'sub':'user/alice'},None))=='active'
+    assert seen[0].url.params.get('campaign_ref','')==''
+    assert asyncio.run(check({'sub':'user/alice'},'campaign/alpha'))=='gm'
+
+
+def test_hub_check_strict_token_directory_and_role_contract(tmp_path):
+    shared=tmp_path/'shared'
+    shared.mkdir()
+    shared.chmod(0o770)
+    token=shared/'hub.token'
+    token.write_text('PRIVATE_TOKEN')
+    token.chmod(0o600)
+    def forbidden(request):
+        pytest.fail('No HTTP request for an insecure token directory')
+    with pytest.raises(JobError,match='hub_unavailable'):
+        asyncio.run(HubMembership(token_file=token,transport=httpx.MockTransport(forbidden))({'sub':'user/alice'},None))
+    shared.chmod(0o700)
+    # An active campaign membership without role (or a role without campaign) is a malformed answer.
+    for body in ({'subject':'user/alice','campaign_ref':'campaign/alpha','active':True,'role':None},
+                 {'subject':'user/alice','campaign_ref':'','active':True,'role':'gm'},
+                 {'subject':'user/alice','campaign_ref':None,'active':True,'role':None}):
+        campaign=body['campaign_ref'] or None
+        check=HubMembership(token_file=token,transport=httpx.MockTransport(lambda r,body=body:httpx.Response(200,json=body)))
+        with pytest.raises(JobError,match='hub_unavailable'):
+            asyncio.run(check({'sub':'user/alice'},campaign))
+    with pytest.raises(ValueError,match='Invalid hub origin'):
+        HubMembership('http://hub.test',token)
+    assert HubMembership('http://127.0.0.1:9',token,development=True)

@@ -59,12 +59,17 @@ request_id corrélé ; codes métier sûrs dans error.details. Quota/budget 429,
 hub/fournisseur indisponible 503, permission 403, entrée invalide 422.
 
 Pour générer, `MEDIA_HUB_TOKEN_FILE` pointe vers un fichier régulier privé
-(mode 600), contenant un jeton machine aud rpg-hub, scope hub:membership.
-Ouverture non bloquante et contrôle du type : un FIFO est immédiatement refusé.
-Il est rechargé à chaque vérification et transmis uniquement en header à
-`MEDIA_HUB_ORIGIN` (HTTPS, origine sans chemin, défaut hub.jdr.yvenat.eu).
-Le hub valide son client et les campagnes autorisées. Timeout 5 s, aucun
-redirect, réponse <=64 Kio avec sujet/campagne concordants. Absence de fichier,
+(mode 600 ou 400, propriétaire = UID du processus, dans un dossier non lien
+symbolique appartenant à cet UID ou à root, sans écriture groupe/autres),
+contenant un jeton machine aud rpg-hub, scope hub:membership. Lecture par
+`rpg_kit.secrets` : ouverture non bloquante et contrôle du type, un FIFO est
+immédiatement refusé. Il est rechargé à chaque vérification et transmis
+uniquement en header à `MEDIA_HUB_ORIGIN` (HTTPS, HTTP loopback seulement en
+développement, origine sans chemin, défaut hub.jdr.yvenat.eu) par
+`rpg_kit.hub`. Le hub valide son client et les campagnes autorisées. Timeout
+5 s, aucun redirect, statut 200 seul, réponse <=16 Kio avec sujet/campagne
+concordants (`campaign_ref` `''` = sans campagne, comme le hub), `role`
+exigé exactement pour une appartenance active à une campagne. Absence de fichier,
 hub indisponible ou format invalide : refus de toute génération, cache inclus.
 Le worker revérifie avant chaque appel. Le endpoint hub identity/check sera
 fourni par hub04 ; tant qu'il manque, les générations restent refusées.
