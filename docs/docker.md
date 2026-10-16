@@ -15,8 +15,9 @@ borne inconnue refusée même avec une clé. JWT clients gardent issuer hub.
 
 Copier .env.example vers .env local et adapter MEDIA_UID/MEDIA_GID au
 propriétaire du répertoire machine privé. Créer MEDIA_HUB_TOKEN_DIRECTORY
-(mode 700), dédié uniquement à hub.token : fichier régulier mode 600,
-lisible par ce même UID (UID runtime fixé au build). Le répertoire est monté
+(mode 700), dédié uniquement à hub.token : fichier régulier mode 600 (ou
+400), appartenant à ce même UID, comme le répertoire (UID runtime fixé au
+build ; contrôlé par `rpg_kit.secrets`, sinon générations refusées). Le répertoire est monté
 en lecture seule et doit exister avant le démarrage ; Compose ne le crée pas.
 Les UID/modes ne sont pas corrigés automatiquement. Un fichier hub.token
 vide permet de vérifier healthz : les générations restent refusées.
