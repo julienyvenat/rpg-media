@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import json
 import os
-import stat
 from time import perf_counter
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -12,9 +11,10 @@ from fastapi import HTTPException
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field, ValidationError
+from rpg_kit.identity import require_scope
+from rpg_kit.secrets import read_token_file
 
 from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, job_view, styles_view
-from rpg_media.core.identity import require_scope
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.visibility import VisibilityChange
@@ -41,24 +41,6 @@ async def normalize_tool_errors(ctx,call_next):
     return result
 
 
-def private_token(path):
-    if not path:
-        raise HTTPException(401)
-    try:
-        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        with os.fdopen(fd,'rb') as file:
-            info=os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode&0o077:
-                raise ValueError()
-            data=file.read(16385)
-        token=data.decode().strip()
-        if not token or len(data)>16384 or any(char.isspace() for char in token):
-            raise ValueError()
-        return token
-    except Exception:
-        raise HTTPException(401) from None
-
-
 def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MCPServer:
     @asynccontextmanager
     async def lifespan(server):
@@ -82,7 +64,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
     def principal(ctx,scope):
         try:
             if transport=='stdio':
-                token=private_token(os.environ.get('RPG_TOKEN_FILE'))
+                token=read_token_file(os.environ.get('RPG_TOKEN_FILE'))
             else:
                 request=http_request(ctx)
                 if request is None:

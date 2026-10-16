@@ -50,6 +50,31 @@ installée est exactement cette roue. Mise à jour : `../rpg-kit/scripts/vendor.
 .` (nouvelle version de rpg-kit), puis reporter le sha256 dans le README, le
 Dockerfile et ce test.
 
+Comportements changés par la migration vers rpg-kit (codes et messages
+d'erreur visibles des clients inchangés : 401, 403, 503 `service_unavailable`
+avec détail `hub_unavailable`), hors correction ci-dessous :
+
+- **Correction** : le contrôle « compte actif » sans campagne (générations ou
+  modèles personnels hors campagne) comparait le `campaign_ref: ''` du hub à
+  `None` et échouait toujours en `hub_unavailable` (503) ; il aboutit désormais.
+- JWKS : rafraîchissement **seulement** pour un jeton bien formé au `kid`
+  inconnu (avant : sur tout échec de vérification, jeton expiré compris), au
+  plus un téléchargement par 30 s ; TTL strict de 300 s compté depuis le début
+  du téléchargement ; document JWKS contrôlé en entier (`kid` distincts, aucune
+  partie privée) ; statut 200 seul, réponse compressée refusée. En
+  développement, `MEDIA_JWKS_URL` peut être en HTTP vers `localhost`,
+  `127.0.0.1` ou `::1` (avant : HTTPS exigé même en développement). Le
+  transport HTTP et l'horloge du vérificateur sont injectables (tests).
+- Fichiers de jeton (`RPG_TOKEN_FILE`, `MEDIA_HUB_TOKEN_FILE`) : propriétaire =
+  UID du processus, mode 600 ou 400, dossier contenant non lien symbolique,
+  appartenant à cet UID ou à root et sans écriture groupe/autres ; chemins avec
+  composant `.`, `..` ou vide refusés ; jeton ASCII sans espace interne.
+- identity-check hub : réponse bornée à 16 Kio (avant 64 Kio), `role` exigé
+  exactement pour une appartenance active à une campagne (une réponse active
+  sans rôle donnait avant un refus 403, maintenant `hub_unavailable` 503),
+  `X-Request-ID` UUID neuf envoyé. La cause rpg-kit (`hub_forbidden`,
+  `token_insecure`…) n'est pas exposée.
+
 Images et voix : défaut OpenRouter gratuit approuvé, best effort, aucun repli payant. Les listes `MEDIA_OPENROUTER_FREE_IMAGE_MODELS` et `MEDIA_OPENROUTER_FREE_SPEECH_MODELS` vides désactivent les modèles réels concernés. Les campagnes peuvent choisir `image_model` et `speech_model` parmi ces listes.
 
 [Option personnelle OpenRouter](docs/personal-models.md) : clé et financement du compte fournisseur par l'utilisateur, sélection explicite `personal_model_id`, stockage chiffré et comptabilisation USD séparée. Cette option n'engage aucun budget de la plateforme.

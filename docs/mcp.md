@@ -20,8 +20,11 @@ commune error/request_id. Le JSON structuré est aussi fourni en contenu texte.
 
 HTTP : Bearer dans les headers de l'appel, aucune identité dans les arguments
 des outils, aucun repli vers un fichier local. Stdio : RPG_TOKEN_FILE privé,
-régulier, mode 600, sans symlink final/FIFO ; ouverture non bloquante, taille
-max 16 Kio et relecture/vérification RS256 avant chaque outil protégé. Son
+régulier, mode 600 ou 400, appartenant à l'UID du processus, dans un dossier
+non lien symbolique appartenant à cet UID ou à root sans écriture
+groupe/autres, sans symlink/FIFO ; lecture par `rpg_kit.secrets`, ouverture
+non bloquante, taille max 16 Kio et relecture/vérification RS256 avant chaque
+outil protégé. Son
 absence ou un JWT invalide refuse les outils privés ; service_info reste public.
 Les jetons conservent audience rpg-media et issuer/JWKS configurés.
 

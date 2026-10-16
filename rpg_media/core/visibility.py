@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlmodel import Session
 
-from .identity import require_scope
+from rpg_kit.identity import require_scope
 from .jobs import JobError
 from .models import Asset, VisibilityReceipt
 
