@@ -1,10 +1,19 @@
 import asyncio
+from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import jwt
+from fastapi.testclient import TestClient
 
 from rpg_media.providers.images import FakeImageProvider, ImageResult, OpenRouterImageProvider, ProviderError
 from rpg_media.providers.registry import ProviderRegistry, image_provider_key
+from rpg_media.api.app import create_app
+from rpg_media.core.membership import HubMembership
 from .test_rest import rest
 from .test_storage import headers, settings
+from .test_visibility_real_hub import real_hub
 
 
 def service(key, scope):
@@ -94,3 +103,29 @@ def test_generation_requires_free_model_and_strict_portrait(rest, monkeypatch):
     assert denied.status_code == 422
     assert denied.json()['error']['details'][0]['code'] == 'cost_not_free'
     assert client.app.state.queue.claim() is None
+
+
+def test_real_hub_service_token_owner_and_campaign(settings, tmp_path, monkeypatch, real_hub):
+    _, hub, command = real_hub
+    jwks = tmp_path / 'hub-jwks.json'
+    jwks.write_text(httpx.get(hub['origin'] + '/.well-known/jwks.json', trust_env=False).text)
+    configured = replace(settings, development=True, issuer=hub['origin'], jwks_file=jwks)
+    membership = HubMembership(hub['origin'], hub['token_file'], development=True)
+    authorization = {'Authorization': 'Bearer ' + hub['tokens']['characters']}
+    owner = jwt.decode(hub['tokens']['alice'], options={'verify_signature': False})['sub']
+    with TestClient(create_app(configured, membership=membership, run_worker=False)) as client:
+        free_provider(client, monkeypatch)
+        request = body(campaign=hub['campaign'], owner=owner)
+        submitted = client.post('/api/v1/character-portraits/jobs', json=request, headers=authorization)
+        assert submitted.status_code == 202, submitted.text
+        asyncio.run(client.app.state.queue.run_one())
+        status = client.post(submitted.headers['location'] + '/status', headers=authorization,
+                             json={'owner_sub': owner, 'campaign_ref': hub['campaign']})
+        assert status.status_code == 200 and status.json()['status'] == 'done'
+        asset_id = status.json()['asset_ids'][0].removeprefix('asset/')
+        file = f'/api/v1/assets/{asset_id}/character-portrait-file'
+        assert client.post(file, headers=authorization,
+                           json={'owner_sub': owner, 'campaign_ref': hub['campaign']}).status_code == 200
+        command('exclude')
+        assert client.post(file, headers=authorization,
+                           json={'owner_sub': owner, 'campaign_ref': hub['campaign']}).status_code == 404

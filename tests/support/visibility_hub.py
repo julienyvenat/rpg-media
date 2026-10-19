@@ -32,7 +32,7 @@ secret=issuer.register_service(gm.id,cookies['admin'],'media',{'rpg-hub':['hub:m
 machine_secret=issuer.register_service(gm.id,cookies['admin'],'table',{'rpg-media':['media:read','media:generate']},
     {campaign.id:'gm'},False)
 characters_secret=issuer.register_service(gm.id,cookies['admin'],'characters',
-    {'rpg-media':['media:read'],'rpg-hub':['hub:membership']}, {campaign.id:'gm'},True)
+    {'rpg-media':['media:read','media:generate'],'rpg-hub':['hub:membership']}, {campaign.id:'gm'},True)
 characters_hub=data/'characters-hub.token'
 characters_hub.touch(mode=0o600)
 characters_hub.write_text(issuer.service_token('characters',characters_secret,'rpg-hub',['hub:membership'])['access_token'])
@@ -48,7 +48,7 @@ result={'origin':origin,'campaign':campaign.id,'other':other.id,'token_file':str
 result['tokens']={name:issuer.user_token(cookie,'rpg-media')['access_token'] for name,cookie in cookies.items()}
 result['tokens']['table']=issuer.service_token('table',machine_secret,'rpg-media',['media:read','media:generate'])['access_token']
 result['characters_hub_token_file']=str(characters_hub)
-result['tokens']['characters']=issuer.service_token('characters',characters_secret,'rpg-media',['media:read'])['access_token']
+result['tokens']['characters']=issuer.service_token('characters',characters_secret,'rpg-media',['media:read','media:generate'])['access_token']
 result['character_tokens']={name:issuer.user_token(cookie,'rpg-characters')['access_token'] for name,cookie in cookies.items()}
 print(json.dumps(result),flush=True)
 for line in sys.stdin:
