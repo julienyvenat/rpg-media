@@ -1,11 +1,11 @@
 """Owner-only encrypted credentials and separate USD accounting."""
 import os
-import stat
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
+from rpg_kit.secrets import read_private_file
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, SecretStr, field_validator
 
 from sqlmodel import Field, SQLModel
@@ -53,12 +53,8 @@ def credential_cipher():
     if not path:
         return None
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, 'rb') as file:
-            info = os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600:
-                return None
-            key = file.read(129).strip()
+        # rpg_kit checks the parent directory (owner, not group/other-writable), no symlink, 0600 owner-only.
+        key = read_private_file(path, 129).strip()
         return Fernet(key) if len(key) == 44 else None
     except Exception:
         return None

@@ -1,4 +1,5 @@
 import asyncio
+import os
 import base64
 from decimal import Decimal
 import io
@@ -140,6 +141,21 @@ def test_private_master_key_modes_and_disabled_free_health(tmp_path,monkeypatch)
     monkeypatch.setenv('MEDIA_CREDENTIAL_KEY_FILE',str(link));assert credential_cipher() is None
     monkeypatch.delenv('MEDIA_CREDENTIAL_KEY_FILE')
     assert credential_cipher() is None
+
+
+def test_master_key_refused_in_group_writable_dir_or_wrong_owner(tmp_path,monkeypatch):
+    shared=tmp_path/'shared';shared.mkdir();shared.chmod(0o770)
+    file=shared/'key';file.write_bytes(Fernet.generate_key());file.chmod(0o600)
+    monkeypatch.setenv('MEDIA_CREDENTIAL_KEY_FILE',str(file))
+    try:
+        assert credential_cipher() is None  # parent directory writable by group
+        shared.chmod(0o700)
+        assert credential_cipher() is not None
+        # wrong owner: the file is no longer owned by the effective uid
+        monkeypatch.setattr(os,'geteuid',lambda:os.getuid()+12345)
+        assert credential_cipher() is None
+    finally:
+        shared.chmod(0o700)
 
 
 def test_existing_campaign_table_additive_migration(tmp_path):
