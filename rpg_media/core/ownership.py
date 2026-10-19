@@ -37,6 +37,11 @@ async def verify_character_portrait(ident, body, principal, queue):
         raise HTTPException(404)
     if campaign is not None and await current(owner, campaign) not in ('gm', 'player'):
         raise HTTPException(404)
+    # Owner checks await the Hub: refresh the caller again before issuing proof.
+    if await current(principal, None) != 'active':
+        raise HTTPException(403)
+    if campaign is not None and await current(principal, campaign) != 'gm':
+        raise HTTPException(403)
     asset_id = 'asset/' + str(UUID(str(ident)))
     with Session(queue.store.engine) as session:
         asset = session.get(Asset, asset_id)

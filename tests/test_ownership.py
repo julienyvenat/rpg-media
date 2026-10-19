@@ -43,7 +43,7 @@ def test_private_portrait_proof_does_not_grant_general_read(portrait):
     assert response.status_code == 200, response.text
     assert response.json() == {'asset_ref':'media:asset/'+ident, 'valid':True}
     assert response.headers['cache-control'] == 'no-store'
-    assert calls == [('service/characters', None), ('user/alice', None)]
+    assert calls == [('service/characters', None), ('user/alice', None), ('service/characters', None)]
     for suffix in ('', '/file'):
         assert client.get('/api/v1/assets/'+ident+suffix, headers=service(key, campaigns={})).status_code == 404
     assert client.get('/api/v1/assets', headers=service(key, campaigns={})).json()['total'] == 0
@@ -120,7 +120,8 @@ def test_campaign_requires_exact_scope_and_current_allocation_and_owner(portrait
         session.commit()
     assert check(client,key,ident,campaign_ref='campaign/alpha').status_code == 200
     assert calls == [('service/characters',None), ('service/characters','campaign/alpha'),
-                     ('user/alice',None), ('user/alice','campaign/alpha')]
+                     ('user/alice',None), ('user/alice','campaign/alpha'),
+                     ('service/characters',None), ('service/characters','campaign/alpha')]
     assert check(client,key,ident).status_code == 404
     assert check(client,key,ident,campaign_ref='campaign/other').status_code == 403
     # An active member cannot claim a revealed portrait owned by another member.
@@ -142,3 +143,25 @@ def test_hub_failure_closed(portrait, failure):
     client.app.state.queue.membership = unavailable
     response = check(client,key,ident)
     assert response.status_code == 503 and 'upstream secret' not in response.text
+
+
+@pytest.mark.parametrize('campaign', [None, 'campaign/alpha'])
+def test_service_revoked_during_owner_check(portrait, campaign):
+    client, key, ident, job_id, _ = portrait
+    if campaign:
+        with Session(client.app.state.store.engine) as session:
+            for item in (session.get(Asset,'asset/'+ident), session.get(Job,job_id)):
+                item.campaign_ref = campaign
+                session.add(item)
+            session.commit()
+    owner_checked = False
+    async def changed(actor, requested_campaign):
+        nonlocal owner_checked
+        if actor['sub'] == 'user/alice':
+            owner_checked = True
+            return 'active' if requested_campaign is None else 'player'
+        if owner_checked and requested_campaign == campaign:
+            return None
+        return 'active' if requested_campaign is None else 'gm'
+    client.app.state.queue.membership = changed
+    assert check(client,key,ident,campaign_ref=campaign).status_code == 403

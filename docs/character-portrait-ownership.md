@@ -27,6 +27,9 @@ Media vérifie à chaque appel, via son client Hub actuel :
 - le type `portrait`, un MIME image et un job `done` contenant cet asset, avec
   propriétaire, campagne et empreinte identiques.
 
+Après les vérifications du propriétaire, media recontrôle le service (activité et
+allocation éventuelle) avant la preuve, pour refuser sa révocation pendant ces appels.
+
 Un portrait privé hors campagne ne nécessite aucune allocation de campagne.
 Le caractère révélé/lisible d'une image, ou le rôle MJ, ne prouve jamais sa propriété.
 
