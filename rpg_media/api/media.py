@@ -92,7 +92,6 @@ def register_routes(app, queue, store):
                                           principal=Depends(generate_principal)):
         job = await submit_character_portrait(body, principal, queue)
         response.headers['Cache-Control'] = 'no-store'
-        response.headers['Location'] = f"/api/v1/character-portraits/jobs/{job.id.removeprefix('job/')}"
         return job_view(job, queue)
 
     @app.post('/api/v1/character-portraits/jobs/{ident}/status',

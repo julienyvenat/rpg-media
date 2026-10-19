@@ -410,7 +410,7 @@ class JobQueue:
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
         return provider, requests, payload, fingerprint
 
-    async def submit(self, generation: Generation, principal: dict) -> Job:
+    async def submit(self, generation: Generation, principal: dict, *, delegator: dict | None = None) -> Job:
         await self.authorize(principal, generation.campaign_ref, submitting=True)
         generation = await self.resolve_generation(generation)
         personal = None
@@ -425,6 +425,13 @@ class JobQueue:
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
         payload["identity"] = identity
+        if delegator is not None:
+            # A delegated request must never deduplicate against an owner's direct job.
+            delegation = {key:delegator[key] for key in ("sub", "token_use", "campaigns")}
+            await self.authorize_character_delegator(delegation, generation.campaign_ref)
+            payload['character_delegator'] = delegation
+            fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                            ensure_ascii=False, allow_nan=False).encode()).hexdigest()
         if personal:
             await self.authorize(principal, generation.campaign_ref, submitting=True)
         with Session(self.store.engine) as session:
@@ -465,6 +472,21 @@ class JobQueue:
             session.commit()
             session.refresh(job)
             return job
+
+    async def authorize_character_delegator(self, delegator, campaign):
+        if (not isinstance(delegator, dict) or delegator.get('sub') != 'service/characters'
+                or delegator.get('token_use') != 'service' or not isinstance(delegator.get('campaigns'), dict)
+                or delegator['campaigns'] != ({campaign:'gm'} if campaign else {})):
+            raise JobError('forbidden')
+        try:
+            if await self.membership(delegator, None) != 'active':
+                raise JobError('forbidden')
+            if campaign and await self.membership(delegator, campaign) != 'gm':
+                raise JobError('forbidden')
+        except JobError:
+            raise
+        except Exception:
+            raise JobError('hub_unavailable') from None
 
     def get(self, ident: str, principal: dict) -> Job | None:
         if "media:read" not in principal.get("scope", []):
@@ -553,6 +575,8 @@ class JobQueue:
         personal=False
         try:
             payload=job.request
+            if 'character_delegator' in payload:
+                await self.authorize_character_delegator(payload['character_delegator'], job.campaign_ref)
             await self.authorize(payload["identity"], job.campaign_ref)
             personal = payload.get('personal_model_id')
             if personal:
@@ -587,6 +611,8 @@ class JobQueue:
             entries=[]
             known_actual=0
             for index,request in enumerate(requests):
+                if 'character_delegator' in payload:
+                    await self.authorize_character_delegator(payload['character_delegator'], job.campaign_ref)
                 await self.authorize(payload["identity"],job.campaign_ref)
                 if personal:
                     profile, provider = await self.personal_provider(personal, payload['identity'], version=payload['personal_version'],
@@ -596,6 +622,8 @@ class JobQueue:
                 if personal or isinstance(provider, (OpenRouterImageProvider, OpenRouterSpeechProvider)):
                     async def check_before_send():
                         nonlocal sent, personal_actual
+                        if 'character_delegator' in payload:
+                            await self.authorize_character_delegator(payload['character_delegator'], job.campaign_ref)
                         if personal:
                             await self.personal_authorize(payload['identity'])
                         # Campaign membership is the final remote authorization read.

@@ -69,7 +69,9 @@ async def submit_character_portrait(body, principal, queue):
     # submit repeats the live owner check and applies its normal quota and zero-budget limits.
     generation = Generation(image=body.image, provider='openrouter-image', model=model,
                             campaign_ref=body.campaign_ref)
-    return await queue.submit(generation, owner)
+    delegation = {'sub': 'service/characters', 'token_use': 'service',
+                  'campaigns': {body.campaign_ref:'gm'} if body.campaign_ref else {}}
+    return await queue.submit(generation, owner, delegator=delegation)
 
 
 async def character_portrait_job(ident, body, principal, queue):

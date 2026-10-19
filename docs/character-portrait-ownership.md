@@ -70,9 +70,12 @@ Le service doit avoir `media:generate` pour créer et `media:read` pour lire.
 {"owner_sub":"user/alice","campaign_ref":null,"image":{"type":"portrait","prompt":"A heroic traveler","width":1024,"height":1024,"lang":"fr"}}
 ```
 
-Réponse `202` : le `JobView` habituel, `Location` vers le job dédié,
-`Cache-Control: no-store`. Le job est créé au nom du propriétaire humain,
+Réponse `202` : le `JobView` habituel avec `id=job/{uuid}` et
+`Cache-Control: no-store`. Characters construit l'URL du suivi depuis cet identifiant.
+Le job est créé au nom du propriétaire humain,
 après vérification de son activité et de son appartenance actuelle à la campagne.
+Media conserve dans le job l'identité bornée du service Characters, sans JWT, et
+revalide son activité et son allocation de campagne avant l'appel fournisseur.
 Media choisit uniquement un modèle image OpenRouter approuvé, et confirme son prix
 gratuit avant la mise en file. Le worker recontrôle modèle, prix nul et autorisation
 avant l'appel externe. Si aucun modèle gratuit n'est disponible, l'appel échoue ;
