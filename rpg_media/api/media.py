@@ -13,8 +13,9 @@ from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
-    CharacterPortraitGeneration, character_portrait_job, submit_character_portrait,
-    verify_character_portrait)
+    CharacterPortraitGeneration, CharacterRevealedPortraitCheck, CharacterRevealedPortraitProof,
+    character_portrait_job, submit_character_portrait, verify_character_portrait,
+    verify_character_revealed_portrait)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -121,6 +122,29 @@ def register_routes(app, queue, store):
     async def character_portrait(ident:UUID,body:CharacterPortraitCheck,response:Response,principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'
         return await verify_character_portrait(ident,body,principal,queue)
+
+    @app.post('/api/v1/assets/{ident}/character-revealed-portrait-status',
+              response_model=CharacterRevealedPortraitProof)
+    async def character_revealed_portrait_status(ident:UUID, body:CharacterRevealedPortraitCheck,
+                                                response:Response, principal=Depends(read_principal)):
+        asset = await verify_character_revealed_portrait(ident, body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return {'asset_ref':'media:' + asset.id, 'revealed':True}
+
+    @app.post('/api/v1/assets/{ident}/character-revealed-portrait-file')
+    async def character_revealed_portrait_file(ident:UUID, body:CharacterRevealedPortraitCheck,
+                                              principal=Depends(read_principal)):
+        asset = await verify_character_revealed_portrait(ident, body, principal, queue)
+        if asset.size_bytes < 1 or asset.size_bytes > min(store.settings.max_asset_bytes, 20*1024*1024):
+            raise HTTPException(404)
+        try:
+            path = store.blob_path(asset)
+        except ValueError:
+            raise HTTPException(404) from None
+        if not path.is_file() or path.stat().st_size != asset.size_bytes:
+            raise HTTPException(404)
+        return FileResponse(path, media_type=asset.mime, headers={
+            'Cache-Control':'no-store', 'Vary':'Authorization', 'X-Content-Type-Options':'nosniff'})
 
     @app.get('/api/v1/personal-models')
     async def personal_list(response:Response,principal=Depends(read_principal)):

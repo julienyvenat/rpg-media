@@ -22,6 +22,17 @@ class CharacterPortraitProof(BaseModel):
     valid: bool
 
 
+class CharacterRevealedPortraitCheck(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    viewer_sub: StrictStr = Field(max_length=128, pattern=r'^user/[a-z0-9]+(?:[_-][a-z0-9]+)*$')
+    campaign_ref: StrictStr = Field(max_length=128, pattern=r'^campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*$')
+
+
+class CharacterRevealedPortraitProof(BaseModel):
+    asset_ref: str
+    revealed: bool
+
+
 class CharacterPortraitGeneration(CharacterPortraitCheck):
     image: ImageRequest
 
@@ -121,3 +132,34 @@ async def verify_character_portrait(ident, body, principal, queue):
         if not any(asset.id in job.asset_ids for job in jobs):
             raise HTTPException(404)
     return {'asset_ref': 'media:' + asset_id, 'valid': True}
+
+
+async def verify_character_revealed_portrait(ident, body, principal, queue):
+    """Authorize a campaign member to read an explicitly revealed portrait.
+
+    This is a visibility proof, not an ownership proof: the asset owner is
+    deliberately irrelevant. Characters supplies a viewer already authorized
+    for its public projection; Media checks that claim against the live Hub.
+    """
+    if principal.get('token_use') != 'service' or principal.get('sub') != 'service/characters':
+        raise HTTPException(403)
+    current = queue.visibility.current
+    campaign = body.campaign_ref
+    if (principal.get('campaigns', {}).get(campaign) != 'gm'
+            or await current(principal, None) != 'active'
+            or await current(principal, campaign) != 'gm'):
+        raise HTTPException(403)
+    viewer = {'sub': body.viewer_sub, 'token_use': 'user', 'campaigns': {}}
+    if (await current(viewer, None) != 'active'
+            or await current(viewer, campaign) not in ('player', 'gm')):
+        raise HTTPException(403)
+    # The viewer lookup awaits the Hub; the caller can have been revoked meanwhile.
+    if await current(principal, None) != 'active' or await current(principal, campaign) != 'gm':
+        raise HTTPException(403)
+    asset_id = 'asset/' + str(UUID(str(ident)))
+    with Session(queue.store.engine) as session:
+        asset = session.get(Asset, asset_id)
+        if (asset is None or asset.type != 'portrait' or asset.campaign_ref != campaign
+                or not asset.revealed or asset.mime not in ('image/png', 'image/jpeg')):
+            raise HTTPException(404)
+        return asset

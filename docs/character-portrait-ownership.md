@@ -103,3 +103,31 @@ pas les routes de lecture générales au service.
 Ces trois routes revalident le service et le propriétaire auprès de Hub. En cas
 de révocation du propriétaire, la consultation du job et du fichier retourne `404` ;
 en cas de révocation du service, `403` ; si Hub est indisponible, `503`.
+
+## Lecture d'un portrait révélé dans une campagne
+
+La lecture publique est distincte de la propriété. Characters déduit le portrait
+associé de sa fiche et le `viewer_sub` de sa session authentifiée, puis appelle
+Media avec son jeton de service `aud=rpg-media`, `scope=media:read` et le corps :
+
+```json
+{"viewer_sub":"user/bob","campaign_ref":"campaign/alpha"}
+```
+
+`POST /api/v1/assets/{uuid}/character-revealed-portrait-status` répond `200`
+avec `{"asset_ref":"media:asset/{uuid}","revealed":true}` seulement si l'asset
+est actuellement un portrait PNG/JPEG révélé dans cette campagne. Cette réponse
+permet à Characters d'inclure une URL dans sa projection publique sans télécharger
+l'image. `POST /api/v1/assets/{uuid}/character-revealed-portrait-file` applique
+les mêmes contrôles et renvoie les octets, bornés à 20 Mio et à la limite de
+stockage configurée. Les réponses portent `Cache-Control: no-store` ; l'image
+porte aussi `X-Content-Type-Options: nosniff`.
+
+Media vérifie à chaque appel l'identité `service/characters`, son claim MJ et
+son allocation actuelle dans la campagne via Hub, puis l'activité et l'appartenance
+actuelles du viewer (`player` ou `gm`). Il recontrôle le service après ces appels.
+Le propriétaire de l'asset n'intervient pas dans cette preuve de lisibilité.
+Une campagne absente, un asset masqué, d'un autre type ou d'une autre campagne
+donne `404` ; des droits viewer ou service révoqués donnent `403` ; une panne Hub
+donne `503`. Characters reste responsable du droit du viewer de voir la fiche
+correspondante et ne doit pas réutiliser la preuve comme autorisation permanente.
