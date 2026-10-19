@@ -513,3 +513,64 @@ def test_old_personal_ledger_observation_migration_preserves_final_cost(tmp_path
         ledger=session.get(PersonalReservation,'job/legacy')
         assert ledger.actual_usd=='0.2' and ledger.reserved_usd=='1' and ledger.observed_usd is None
     store.close()
+
+
+def _key_file(tmp_path, monkeypatch):
+    directory = tmp_path / 'creds'
+    directory.mkdir()
+    directory.chmod(0o700)
+    key = Fernet.generate_key()
+    key_file = directory / 'master.key'
+    key_file.write_bytes(key)
+    key_file.chmod(0o600)
+    monkeypatch.setenv('MEDIA_CREDENTIAL_KEY_FILE', str(key_file))
+    return directory, key
+
+
+def _warnings(caplog):
+    return [r for r in caplog.records if r.levelname == 'WARNING' and r.name == 'rpg_media.core.personal']
+
+
+def test_credential_cipher_valid_key_no_warning(tmp_path, monkeypatch, caplog):
+    _key_file(tmp_path, monkeypatch)
+    with caplog.at_level('DEBUG'):
+        assert credential_cipher() is not None
+    assert not _warnings(caplog)
+
+
+def test_credential_cipher_logs_group_writable_parent(tmp_path, monkeypatch, caplog):
+    directory, key = _key_file(tmp_path, monkeypatch)
+    directory.chmod(0o770)
+    with caplog.at_level('DEBUG'):
+        assert credential_cipher() is None
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert 'PrivateFileError' in caplog.text and 'insecure' in caplog.text
+    assert key.decode() not in caplog.text
+
+
+def test_credential_cipher_logs_wrong_owner(tmp_path, monkeypatch, caplog):
+    _, key = _key_file(tmp_path, monkeypatch)
+    monkeypatch.setattr(os, 'geteuid', lambda: os.stat(tmp_path).st_uid + 12345)
+    with caplog.at_level('DEBUG'):
+        assert credential_cipher() is None
+    assert len(_warnings(caplog)) == 1
+    assert 'insecure' in caplog.text
+    assert key.decode() not in caplog.text
+
+
+def test_credential_cipher_missing_file_is_silent(tmp_path, monkeypatch, caplog):
+    directory, _ = _key_file(tmp_path, monkeypatch)
+    (directory / 'master.key').unlink()
+    with caplog.at_level('DEBUG'):
+        assert credential_cipher() is None
+    assert not _warnings(caplog)
+
+
+def test_credential_cipher_invalid_key_logs_without_content(tmp_path, monkeypatch, caplog):
+    directory, _ = _key_file(tmp_path, monkeypatch)
+    (directory / 'master.key').write_bytes(b'not-a-fernet-key-SECRET')
+    with caplog.at_level('DEBUG'):
+        assert credential_cipher() is None
+    assert len(_warnings(caplog)) == 1
+    assert 'SECRET' not in caplog.text

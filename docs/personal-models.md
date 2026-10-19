@@ -10,6 +10,18 @@ Le registre USD réserve atomiquement tout le budget restant par job (un job act
 
 Les clés sont chiffrées avec Fernet en base. L'opérateur prépare manuellement un fichier contenant une clé Fernet valide, régulier, propriété de l'UID du service, mode `0600` (ou plus strict), dans un dossier parent appartenant à cet UID (ou root) et non inscriptible par le groupe/autres, sans lien symbolique (contrôle fait par `rpg_kit.secrets.read_private_file`). Configurer `MEDIA_CREDENTIAL_KEY_FILE`. Aucun secret n'est généré automatiquement ; sauvegarder séparément le fichier maître et protéger les sauvegardes. Sans fichier valide, seule l'option personnelle est désactivée, `/healthz` et le gratuit fonctionnent. Docker : préparer `.local/media-credentials/master.key`, puis ajouter `-f compose.personal.yaml` aux fichiers compose habituels. Le compose de base ne requiert pas ce répertoire.
 
+Préparation exacte du dossier de clé (Docker, UID par défaut 10001 = `MEDIA_UID`, adapter si modifié dans `.env`) :
+
+```
+mkdir -p .local/media-credentials
+# placer la clé Fernet dans .local/media-credentials/master.key (jamais committée)
+chown -R 10001:10001 .local/media-credentials
+chmod 700 .local/media-credentials
+chmod 600 .local/media-credentials/master.key
+```
+
+Le dossier et le fichier doivent appartenir à l'UID du service (pas à votre utilisateur hôte), le dossier ne doit pas être inscriptible par le groupe/autres, le fichier doit être en mode `0600` et faire au plus 129 octets. Symptôme si l'une de ces conditions manque : l'option personnelle reste désactivée et le service journalise un avertissement `Personal models disabled: credential key file refused (PrivateFileError: Private file unavailable (insecure))` (la raison est `insecure`, `too_large` ou `invalid` ; le contenu de la clé n'est jamais journalisé). Un fichier absent n'émet qu'un message de niveau info (BYOK non configuré). Une clé de longueur ou de format invalide produit aussi un avertissement.
+
 La rotation remplace la clé et augmente la version ; la révocation désactive l'association et efface son ciphertext. Les jobs anciens sont refusés, le ledger est conservé. Les empreintes de cache incluent propriétaire, identifiant et version de l'association. La clé n'apparaît ni dans les jobs, réponses, logs ni empreintes.
 
 Avant association et génération, le plafond natif de la clé doit être inférieur ou égal au budget USD explicitement autorisé. Son crédit restant doit aussi être inférieur ou égal au budget restant de l'association, puis à la réservation restante du job après chaque reçu. Une augmentation du plafond, un reset du crédit ou un solde supérieur au montant encore autorisé bloque tout POST payant jusqu'à ajustement explicite. Ces comparaisons sont revérifiées dynamiquement avant l'envoi ; un dépassement réel malgré un plafond fournisseur conforme reste comptabilisé et suspend la génération.

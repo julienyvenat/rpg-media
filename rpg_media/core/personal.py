@@ -1,14 +1,17 @@
 """Owner-only encrypted credentials and separate USD accounting."""
+import logging
 import os
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
-from rpg_kit.secrets import read_private_file
+from rpg_kit.secrets import PrivateFileError, read_private_file
 from pydantic import BaseModel, ConfigDict, Field as PydanticField, SecretStr, field_validator
 
 from sqlmodel import Field, SQLModel
+
+logger = logging.getLogger(__name__)
 
 
 class PersonalModel(SQLModel, table=True):
@@ -55,8 +58,21 @@ def credential_cipher():
     try:
         # rpg_kit checks the parent directory (owner, not group/other-writable), no symlink, 0600 owner-only.
         key = read_private_file(path, 129).strip()
-        return Fernet(key) if len(key) == 44 else None
-    except Exception:
+    except PrivateFileError as error:
+        if error.reason == 'missing':
+            logger.info('Personal models disabled: credential key file not found (BYOK not configured)')
+        else:
+            logger.warning('Personal models disabled: credential key file refused (%s: %s)', type(error).__name__, error)
+        return None
+    except Exception as error:  # never log the key material, only the exception type
+        logger.warning('Personal models disabled: credential key file unreadable (%s)', type(error).__name__)
+        return None
+    try:
+        if len(key) != 44:
+            raise ValueError('invalid length')
+        return Fernet(key)
+    except Exception as error:
+        logger.warning('Personal models disabled: credential key is not a valid Fernet key (%s)', type(error).__name__)
         return None
 
 

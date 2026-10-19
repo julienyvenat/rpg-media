@@ -1,4 +1,6 @@
 # Option BYOK uniquement : préparer le fichier maître privé avant lancement.
+# Dossier appartenant à MEDIA_UID (10001), chmod 700, master.key en 600 : voir docs/personal-models.md.
+# Sinon la clé est refusée et un avertissement apparaît dans les logs.
 services:
   media:
     environment:
