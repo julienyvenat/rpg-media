@@ -1,7 +1,7 @@
 # Packaging Docker media
 
 Dockerfile multi-étapes : wheels dans builder, installation hors réseau dans
-runtime. La roue vendue `vendor/rpg_kit-0.1.0-py3-none-any.whl` est contrôlée
+runtime. La roue vendue `vendor/rpg_kit-0.1.1-py3-none-any.whl` est contrôlée
 par `sha256sum -c` puis installée par son chemin exact (`--no-index --no-deps
 --force-reinstall`), jamais résolue par son nom. Runtime Python 3.10, utilisateur rpg non root, healthz public,
 port 8000 interne. Volume /var/media contient SQLite et blobs ; sauvegarder
