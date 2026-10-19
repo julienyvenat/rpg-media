@@ -11,6 +11,7 @@ from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
+from rpg_media.core.ownership import CharacterPortraitCheck, CharacterPortraitProof, verify_character_portrait
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -82,6 +83,11 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    @app.post('/api/v1/assets/{ident}/verify-character-portrait', response_model=CharacterPortraitProof)
+    async def character_portrait(ident:UUID,body:CharacterPortraitCheck,response:Response,principal=Depends(read_principal)):
+        response.headers['Cache-Control']='no-store'
+        return await verify_character_portrait(ident,body,principal,queue)
+
     @app.get('/api/v1/personal-models')
     async def personal_list(response:Response,principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'

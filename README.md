@@ -22,6 +22,8 @@ Les coûts inconnus restent refusés avant appel, même avec une clé configuré
 
 La publication ou révocation MJ utilise `PATCH /api/v1/assets/{uuid}/visibility`
 et MCP `set_asset_visibility` : [contrat, migration et preuves](docs/visibility.md).
+Le service characters vérifie la propriété de ses portraits via le
+[contrat serveur dédié](docs/character-portrait-ownership.md).
 
 ## Installation
 
