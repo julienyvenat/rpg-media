@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlmodel import Session, select
 
 from .models import Asset, Job
+from .jobs import Generation, JobError
+from rpg_media.providers.images import ImageRequest
+from rpg_media.providers.registry import image_provider_key
 
 
 class CharacterPortraitCheck(BaseModel):
@@ -17,6 +20,66 @@ class CharacterPortraitCheck(BaseModel):
 class CharacterPortraitProof(BaseModel):
     asset_ref: str
     valid: bool
+
+
+class CharacterPortraitGeneration(CharacterPortraitCheck):
+    image: ImageRequest
+
+
+async def character_portrait_owner(body, principal, queue, *, generate=False):
+    if principal.get('token_use') != 'service' or principal.get('sub') != 'service/characters':
+        raise HTTPException(403)
+    if generate and 'media:generate' not in principal.get('scope', []):
+        raise HTTPException(403)
+    current = queue.visibility.current
+    if await current(principal, None) != 'active':
+        raise HTTPException(403)
+    campaign = body.campaign_ref
+    if campaign is not None:
+        claimed = principal.get('campaigns', {}).get(campaign)
+        if claimed != 'gm' or await current(principal, campaign) != 'gm':
+            raise HTTPException(403)
+    owner = {'sub': body.owner_sub, 'token_use': 'user', 'campaigns': {}, 'scope': ['media:generate', 'media:read']}
+    if await current(owner, None) != 'active':
+        raise HTTPException(404)
+    if campaign is not None:
+        role = await current(owner, campaign)
+        if role not in ('gm', 'player'):
+            raise HTTPException(404)
+        owner['campaigns'][campaign] = role
+    # The Hub result may have changed during the owner lookup.
+    if await current(principal, None) != 'active':
+        raise HTTPException(403)
+    if campaign is not None and await current(principal, campaign) != 'gm':
+        raise HTTPException(403)
+    return owner
+
+
+async def submit_character_portrait(body, principal, queue):
+    if body.image.type != 'portrait' or body.image.grid is not None:
+        raise HTTPException(422)
+    owner = await character_portrait_owner(body, principal, queue, generate=True)
+    policy = queue.image_policy(body.campaign_ref)
+    model = (policy.image_model if policy else None) or getattr(queue.providers, 'default_image_model', None)
+    if model is None:
+        raise JobError('provider_unavailable')
+    provider = await queue.approved_image_provider(model, verify_free=True)
+    if provider.cost_upper_bound(body.image) != 0:
+        raise JobError('cost_not_free')
+    # submit repeats the live owner check and applies its normal quota and zero-budget limits.
+    generation = Generation(image=body.image, provider='openrouter-image', model=model,
+                            campaign_ref=body.campaign_ref)
+    return await queue.submit(generation, owner)
+
+
+async def character_portrait_job(ident, body, principal, queue):
+    owner = await character_portrait_owner(body, principal, queue)
+    with Session(queue.store.engine) as session:
+        job = session.get(Job, 'job/' + str(UUID(str(ident))))
+        if (job is None or job.owner_sub != owner['sub'] or job.campaign_ref != body.campaign_ref
+                or job.request.get('kind') != 'image' or job.request.get('image', {}).get('type') != 'portrait'):
+            raise HTTPException(404)
+        return job
 
 
 async def verify_character_portrait(ident, body, principal, queue):

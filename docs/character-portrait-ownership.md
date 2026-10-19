@@ -56,3 +56,47 @@ Intégration characters07/09 : ce contrôle remplace toute déduction de propri�
 partir de `GET /assets/{uuid}`. Le GET masque volontairement `owner_sub` et peut
 être autorisé pour une image appartenant à un tiers. Les routes de lecture générales
 et leurs droits restent inchangés ; le contrat dédié est uniquement REST serveur.
+
+## Génération et lecture privée pour Characters UI09
+
+Characters dérive toujours `owner_sub` et `campaign_ref` de la fiche après avoir
+vérifié que le demandeur peut la modifier. Il transmet ces valeurs uniquement
+depuis son serveur, avec son JWT Hub `aud=rpg-media`, `sub=service/characters`.
+Le service doit avoir `media:generate` pour créer et `media:read` pour lire.
+
+`POST /api/v1/character-portraits/jobs` accepte :
+
+```json
+{"owner_sub":"user/alice","campaign_ref":null,"image":{"type":"portrait","prompt":"A heroic traveler","width":1024,"height":1024,"lang":"fr"}}
+```
+
+Réponse `202` : le `JobView` habituel, `Location` vers le job dédié,
+`Cache-Control: no-store`. Le job est créé au nom du propriétaire humain,
+après vérification de son activité et de son appartenance actuelle à la campagne.
+Media choisit uniquement un modèle image OpenRouter approuvé, et confirme son prix
+gratuit avant la mise en file. Le worker recontrôle modèle, prix nul et autorisation
+avant l'appel externe. Si aucun modèle gratuit n'est disponible, l'appel échoue ;
+Characters doit laisser l'utilisateur continuer sans portrait généré.
+
+`POST /api/v1/character-portraits/jobs/{uuid}/status` reçoit :
+
+```json
+{"owner_sub":"user/alice","campaign_ref":null}
+```
+
+Réponse `200` : `JobView` sans prompt, `Cache-Control: no-store`. Characters peut
+suivre `queued`/`running`/`done`/`failed`. Un job d'un autre propriétaire ou d'une
+autre campagne répond `404`.
+
+Quand le job est `done`, `asset_ids[0]` donne `asset/{uuid}`. Pour servir le fichier
+au navigateur via son propre backend, Characters appelle
+`POST /api/v1/assets/{uuid}/character-portrait-file` avec le même corps. Media
+renvoie l'image privée (`image/png` ou `image/jpeg`) avec `Cache-Control: no-store`
+et `X-Content-Type-Options: nosniff`. La taille est limitée à 20 Mio, ainsi qu'à
+la limite de stockage configurée. La propriété, la campagne, le type image portrait
+et le job terminé sont vérifiés avant chaque lecture ; ce point d'accès n'ouvre
+pas les routes de lecture générales au service.
+
+Ces trois routes revalident le service et le propriétaire auprès de Hub. En cas
+de révocation du propriétaire, la consultation du job et du fichier retourne `404` ;
+en cas de révocation du service, `403` ; si Hub est indisponible, `503`.

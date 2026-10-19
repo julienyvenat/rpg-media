@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Response
+from fastapi.responses import FileResponse
 from pydantic import Field
 from sqlmodel import Session
 
@@ -11,7 +12,9 @@ from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
-from rpg_media.core.ownership import CharacterPortraitCheck, CharacterPortraitProof, verify_character_portrait
+from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
+    CharacterPortraitGeneration, character_portrait_job, submit_character_portrait,
+    verify_character_portrait)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -83,6 +86,38 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    @app.post('/api/v1/character-portraits/jobs', status_code=202,
+              response_model=JobView, response_model_exclude_unset=True)
+    async def character_portrait_generate(body:CharacterPortraitGeneration,response:Response,
+                                          principal=Depends(generate_principal)):
+        job = await submit_character_portrait(body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Location'] = f"/api/v1/character-portraits/jobs/{job.id.removeprefix('job/')}"
+        return job_view(job, queue)
+
+    @app.post('/api/v1/character-portraits/jobs/{ident}/status',
+              response_model=JobView, response_model_exclude_unset=True)
+    async def character_portrait_status(ident:UUID,body:CharacterPortraitCheck,response:Response,
+                                        principal=Depends(read_principal)):
+        job = await character_portrait_job(ident, body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return job_view(job, queue)
+
+    @app.post('/api/v1/assets/{ident}/character-portrait-file')
+    async def character_portrait_file(ident:UUID,body:CharacterPortraitCheck,
+                                      principal=Depends(read_principal)):
+        await verify_character_portrait(ident, body, principal, queue)
+        from rpg_media.core.models import Asset
+        with Session(store.engine) as session:
+            asset = session.get(Asset, 'asset/' + str(ident))
+        if asset is None or asset.size_bytes < 1 or asset.size_bytes > min(store.settings.max_asset_bytes, 20*1024*1024):
+            raise HTTPException(404)
+        path = store.blob_path(asset)
+        if not path.is_file() or path.stat().st_size != asset.size_bytes:
+            raise HTTPException(404)
+        return FileResponse(path, media_type=asset.mime, headers={
+            'Cache-Control':'no-store', 'Vary':'Authorization', 'X-Content-Type-Options':'nosniff'})
+
     @app.post('/api/v1/assets/{ident}/verify-character-portrait', response_model=CharacterPortraitProof)
     async def character_portrait(ident:UUID,body:CharacterPortraitCheck,response:Response,principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'

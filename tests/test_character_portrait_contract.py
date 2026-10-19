@@ -1,0 +1,96 @@
+import asyncio
+from decimal import Decimal
+
+from rpg_media.providers.images import FakeImageProvider, ImageResult, OpenRouterImageProvider, ProviderError
+from rpg_media.providers.registry import ProviderRegistry, image_provider_key
+from .test_rest import rest
+from .test_storage import headers, settings
+
+
+def service(key, scope):
+    return headers(key, sub='service/characters', token_use='service', roles=['service'],
+                   role='gm', scope=scope)
+
+
+def body(campaign='campaign/alpha', owner='user/alice'):
+    return {'owner_sub': owner, 'campaign_ref': campaign,
+            'image': {'type': 'portrait', 'prompt': 'Private heroic portrait', 'width': 64, 'height': 64}}
+
+
+def free_provider(client, monkeypatch):
+    provider = OpenRouterImageProvider(model='test/free-image', api_key='test')
+    registry = ProviderRegistry({image_provider_key(provider.model): provider},
+                                image_models=[provider.model], default_image_model=provider.model)
+    client.app.state.queue.providers = registry
+
+    async def validate(self):
+        return ['image']
+
+    async def generate(self, request):
+        result = await FakeImageProvider().generate(request)
+        return ImageResult(result.content, result.mime, self.name, self.model, Decimal('0'))
+
+    monkeypatch.setattr(OpenRouterImageProvider, 'validate_free_model', validate)
+    monkeypatch.setattr(OpenRouterImageProvider, 'generate', generate)
+    return provider
+
+
+def test_generate_poll_and_file_bound_to_current_owner(rest, monkeypatch):
+    client, key, _ = rest
+    async def membership(actor, campaign):
+        return 'active' if campaign is None else ('gm' if actor['sub'].startswith('service/') else 'player')
+    client.app.state.queue.membership = membership
+    free_provider(client, monkeypatch)
+    submitted = client.post('/api/v1/character-portraits/jobs', json=body(),
+                            headers=service(key, 'media:generate'))
+    assert submitted.status_code == 202, submitted.text
+    assert submitted.headers['cache-control'] == 'no-store'
+    job_id = submitted.json()['id'].removeprefix('job/')
+    assert 'Private heroic portrait' not in submitted.text
+    assert submitted.json()['cost_estimate']['amount'] == '0'
+    status_path = f'/api/v1/character-portraits/jobs/{job_id}/status'
+    identity = {'owner_sub': 'user/alice', 'campaign_ref': 'campaign/alpha'}
+    assert client.post(status_path, json=identity, headers=service(key, 'media:read')).json()['status'] == 'queued'
+    asyncio.run(client.app.state.queue.run_one())
+    completed = client.post(status_path, json=identity, headers=service(key, 'media:read'))
+    assert completed.status_code == 200 and completed.json()['status'] == 'done'
+    asset_id = completed.json()['asset_ids'][0].removeprefix('asset/')
+    file_path = f'/api/v1/assets/{asset_id}/character-portrait-file'
+    image = client.post(file_path, json=identity, headers=service(key, 'media:read'))
+    assert image.status_code == 200 and image.content.startswith(b'\x89PNG')
+    assert image.headers['cache-control'] == 'no-store'
+    assert image.headers['x-content-type-options'] == 'nosniff'
+    for wrong in ({'owner_sub': 'user/bob', 'campaign_ref': 'campaign/alpha'},
+                  {'owner_sub': 'user/alice', 'campaign_ref': None}):
+        assert client.post(status_path, json=wrong, headers=service(key, 'media:read')).status_code == 404
+        assert client.post(file_path, json=wrong, headers=service(key, 'media:read')).status_code == 404
+    assert client.post(status_path, json=identity, headers=headers(key)).status_code == 403
+    assert client.post(file_path, json=identity, headers=headers(key)).status_code == 403
+
+    async def revoked(actor, campaign):
+        if actor['sub'] == 'user/alice' and campaign == 'campaign/alpha':
+            return None
+        return 'active' if campaign is None else 'gm'
+    client.app.state.queue.membership = revoked
+    assert client.post(status_path, json=identity, headers=service(key, 'media:read')).status_code == 404
+    assert client.post(file_path, json=identity, headers=service(key, 'media:read')).status_code == 404
+
+
+def test_generation_requires_free_model_and_strict_portrait(rest, monkeypatch):
+    client, key, _ = rest
+    async def membership(actor, campaign):
+        return 'active' if campaign is None else ('gm' if actor['sub'].startswith('service/') else 'player')
+    client.app.state.queue.membership = membership
+    provider = free_provider(client, monkeypatch)
+    url = '/api/v1/character-portraits/jobs'
+    auth = service(key, 'media:generate')
+    assert client.post(url, json=body() | {'image': body()['image'] | {'type':'scene'}}, headers=auth).status_code == 422
+    assert client.post(url, json=body() | {'provider':'fake-image'}, headers=auth).status_code == 422
+    assert client.post(url, json=body(), headers=service(key, 'media:read')).status_code == 403
+    async def not_free(self):
+        raise ProviderError('cost_not_free')
+    monkeypatch.setattr(OpenRouterImageProvider, 'validate_free_model', not_free)
+    denied = client.post(url, json=body(), headers=auth)
+    assert denied.status_code == 422
+    assert denied.json()['error']['details'][0]['code'] == 'cost_not_free'
+    assert client.app.state.queue.claim() is None
