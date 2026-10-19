@@ -131,3 +131,29 @@ Une campagne absente, un asset masqué, d'un autre type ou d'une autre campagne
 donne `404` ; des droits viewer ou service révoqués donnent `403` ; une panne Hub
 donne `503`. Characters reste responsable du droit du viewer de voir la fiche
 correspondante et ne doit pas réutiliser la preuve comme autorisation permanente.
+
+Pour une liste de fiches, Characters peut éviter un appel Media par portrait avec
+`POST /api/v1/character-revealed-portraits/status` :
+
+```json
+{"viewer_sub":"user/bob","entries":[
+  {"asset_ref":"media:asset/00000000-0000-0000-0000-000000000001","campaign_ref":"campaign/alpha"},
+  {"asset_ref":"media:asset/00000000-0000-0000-0000-000000000002","campaign_ref":"campaign/beta"}
+]}
+```
+
+De 1 à 200 entrées sont acceptées. Le viewer et le service sont contrôlés auprès
+du Hub une fois globalement et par campagne distincte (le service est revérifié
+après le viewer). Chaque campagne doit figurer comme `gm` dans le jeton du service
+et être actuellement allouée à ce service ; le viewer doit en être actuellement
+membre (`player` ou `gm`). Si un contrôle échoue, toute la requête répond `403`.
+Une seule lecture de base filtre ensuite les assets révélés de type portrait et
+de campagne exactement égale à leur entrée. La réponse `200`, `no-store`, ne
+contient que les références révélées, dans l'ordre d'entrée sans doublons :
+
+```json
+{"revealed_asset_refs":["media:asset/00000000-0000-0000-0000-000000000001"]}
+```
+
+Une entrée masquée, inexistante, d'un autre type ou d'une autre campagne est
+simplement omise ; aucun détail sur son état n'est exposé.

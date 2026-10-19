@@ -34,6 +34,75 @@ def call(client, key, ident, suffix='status', **body):
         headers=service(key), json={'viewer_sub':'user/bob', 'campaign_ref':'campaign/alpha', **body})
 
 
+def batch(client, key, refs, *, campaigns=None, **body):
+    entries = [{'asset_ref':ref, 'campaign_ref':'campaign/alpha'} for ref in refs]
+    return client.post('/api/v1/character-revealed-portraits/status',
+        headers=service(key, campaigns=campaigns or {'campaign/alpha':'gm'}),
+        json={'viewer_sub':'user/bob', 'entries':entries, **body})
+
+
+def test_batch_filters_assets_and_refreshes_membership_once(revealed, png):
+    client, key, ident, _, calls = revealed
+    store = client.app.state.store
+    hidden = store.create(png, **metadata(owner_sub='user/other'))
+    wrong_campaign = store.create(png, **metadata(campaign_ref='campaign/other'))
+    wrong_type = store.create(png, **metadata(type='scene'))
+    missing = 'media:asset/' + str(uuid4())
+    valid = 'media:asset/' + ident
+    refs = [missing, valid, 'media:' + hidden.id, 'media:' + wrong_campaign.id,
+            'media:' + wrong_type.id, valid]
+    response = batch(client, key, refs)
+    assert response.status_code == 200 and response.json() == {'revealed_asset_refs':[valid]}
+    assert response.headers['cache-control'] == 'no-store'
+    assert calls == [('service/characters',None), ('service/characters','campaign/alpha'),
+        ('user/bob',None), ('user/bob','campaign/alpha'),
+        ('service/characters',None), ('service/characters','campaign/alpha')]
+
+
+def test_batch_multiple_campaigns_in_one_request(revealed, png):
+    client, key, ident, _, calls = revealed
+    other = client.app.state.store.create(png, **metadata(campaign_ref='campaign/beta'))
+    with Session(client.app.state.store.engine) as session:
+        row = session.get(Asset, other.id)
+        row.revealed = True
+        session.add(row)
+        session.commit()
+    first, second = 'media:asset/' + ident, 'media:' + other.id
+    entries = [{'asset_ref':first, 'campaign_ref':'campaign/alpha'},
+               {'asset_ref':second, 'campaign_ref':'campaign/beta'},
+               {'asset_ref':first, 'campaign_ref':'campaign/beta'}]
+    response = batch(client, key, [], campaigns={'campaign/alpha':'gm', 'campaign/beta':'gm'}, entries=entries)
+    assert response.status_code == 200 and response.json() == {'revealed_asset_refs':[first, second]}
+    assert calls.count(('service/characters','campaign/alpha')) == 2
+    assert calls.count(('service/characters','campaign/beta')) == 2
+    assert calls.count(('user/bob','campaign/alpha')) == 1
+    assert calls.count(('user/bob','campaign/beta')) == 1
+
+
+def test_batch_accepts_200_and_rejects_201_or_malformed_refs(revealed):
+    client, key, ident, _, _ = revealed
+    good = 'media:asset/' + ident
+    assert batch(client, key, [good] * 200).json() == {'revealed_asset_refs':[good]}
+    for refs in ([], [good] * 201, [good, 'media:asset/bad'], [good, 123],
+                 [good, 'MEDIA:ASSET/' + ident]):
+        assert batch(client, key, refs).status_code == 422
+    assert batch(client, key, [good], entries=[{'asset_ref':good,'campaign_ref':None}]).status_code == 422
+
+
+def test_batch_revocation_and_service_claims(revealed):
+    client, key, ident, _, _ = revealed
+    good = 'media:asset/' + ident
+    async def revoked(actor, campaign):
+        if actor['sub'] == 'user/bob' and campaign == 'campaign/alpha': return None
+        return 'active' if campaign is None else 'gm'
+    client.app.state.queue.membership = revoked
+    assert batch(client, key, [good]).status_code == 403
+    response = client.post('/api/v1/character-revealed-portraits/status',
+        headers=headers(key, sub='service/gm-agents', token_use='service', roles=['service'], role='gm'),
+        json={'viewer_sub':'user/bob','entries':[{'asset_ref':good,'campaign_ref':'campaign/alpha'}]})
+    assert response.status_code == 403
+
+
 def test_revealed_portrait_status_and_file_for_non_owner_member(revealed):
     client, key, ident, png, calls = revealed
     proof = call(client, key, ident)

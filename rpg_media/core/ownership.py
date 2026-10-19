@@ -1,4 +1,6 @@
 """Narrow server-to-server portrait ownership proof, independent of visibility."""
+import asyncio
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -31,6 +33,26 @@ class CharacterRevealedPortraitCheck(BaseModel):
 class CharacterRevealedPortraitProof(BaseModel):
     asset_ref: str
     revealed: bool
+
+
+CharacterAssetRef = Annotated[StrictStr, Field(
+    max_length=48, pattern=r'^media:asset/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')]
+
+
+class CharacterRevealedPortraitEntry(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    asset_ref: CharacterAssetRef
+    campaign_ref: StrictStr = Field(max_length=128, pattern=r'^campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*$')
+
+
+class CharacterRevealedPortraitBatch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    viewer_sub: StrictStr = Field(max_length=128, pattern=r'^user/[a-z0-9]+(?:[_-][a-z0-9]+)*$')
+    entries: list[CharacterRevealedPortraitEntry] = Field(min_length=1, max_length=200)
+
+
+class CharacterRevealedPortraitBatchProof(BaseModel):
+    revealed_asset_refs: list[str]
 
 
 class CharacterPortraitGeneration(CharacterPortraitCheck):
@@ -134,13 +156,8 @@ async def verify_character_portrait(ident, body, principal, queue):
     return {'asset_ref': 'media:' + asset_id, 'valid': True}
 
 
-async def verify_character_revealed_portrait(ident, body, principal, queue):
-    """Authorize a campaign member to read an explicitly revealed portrait.
-
-    This is a visibility proof, not an ownership proof: the asset owner is
-    deliberately irrelevant. Characters supplies a viewer already authorized
-    for its public projection; Media checks that claim against the live Hub.
-    """
+async def authorize_character_revealed_viewer(body, principal, queue):
+    """Refresh service and viewer membership once for a projection request."""
     if principal.get('token_use') != 'service' or principal.get('sub') != 'service/characters':
         raise HTTPException(403)
     current = queue.visibility.current
@@ -156,6 +173,17 @@ async def verify_character_revealed_portrait(ident, body, principal, queue):
     # The viewer lookup awaits the Hub; the caller can have been revoked meanwhile.
     if await current(principal, None) != 'active' or await current(principal, campaign) != 'gm':
         raise HTTPException(403)
+
+
+async def verify_character_revealed_portrait(ident, body, principal, queue):
+    """Authorize a campaign member to read an explicitly revealed portrait.
+
+    This is a visibility proof, not an ownership proof: the asset owner is
+    deliberately irrelevant. Characters supplies a viewer already authorized
+    for its public projection; Media checks that claim against the live Hub.
+    """
+    await authorize_character_revealed_viewer(body, principal, queue)
+    campaign = body.campaign_ref
     asset_id = 'asset/' + str(UUID(str(ident)))
     with Session(queue.store.engine) as session:
         asset = session.get(Asset, asset_id)
@@ -163,3 +191,37 @@ async def verify_character_revealed_portrait(ident, body, principal, queue):
                 or not asset.revealed or asset.mime not in ('image/png', 'image/jpeg')):
             raise HTTPException(404)
         return asset
+
+
+async def character_revealed_portraits_status(body, principal, queue):
+    if principal.get('token_use') != 'service' or principal.get('sub') != 'service/characters':
+        raise HTTPException(403)
+    campaigns = set(entry.campaign_ref for entry in body.entries)
+    if any(principal.get('campaigns', {}).get(campaign) != 'gm' for campaign in campaigns):
+        raise HTTPException(403)
+    current = queue.visibility.current
+    if await current(principal, None) != 'active':
+        raise HTTPException(403)
+    if any(role != 'gm' for role in await asyncio.gather(
+            *(current(principal, campaign) for campaign in campaigns))):
+        raise HTTPException(403)
+    viewer = {'sub': body.viewer_sub, 'token_use': 'user', 'campaigns': {}}
+    if await current(viewer, None) != 'active':
+        raise HTTPException(403)
+    if any(role not in ('player', 'gm') for role in await asyncio.gather(
+            *(current(viewer, campaign) for campaign in campaigns))):
+        raise HTTPException(403)
+    if await current(principal, None) != 'active':
+        raise HTTPException(403)
+    if any(role != 'gm' for role in await asyncio.gather(
+            *(current(principal, campaign) for campaign in campaigns))):
+        raise HTTPException(403)
+    ids = list(dict.fromkeys(entry.asset_ref.removeprefix('media:') for entry in body.entries))
+    with Session(queue.store.engine) as session:
+        matches = session.exec(select(Asset).where(
+            Asset.id.in_(ids), Asset.type == 'portrait', Asset.revealed == True,
+            Asset.mime.in_(('image/png', 'image/jpeg')))).all()
+    found = {asset.id: asset.campaign_ref for asset in matches}
+    result = list(dict.fromkeys(entry.asset_ref for entry in body.entries
+        if found.get(entry.asset_ref.removeprefix('media:')) == entry.campaign_ref))
+    return {'revealed_asset_refs': result}

@@ -14,8 +14,9 @@ from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
     CharacterPortraitGeneration, CharacterRevealedPortraitCheck, CharacterRevealedPortraitProof,
+    CharacterRevealedPortraitBatch, CharacterRevealedPortraitBatchProof,
     character_portrait_job, submit_character_portrait, verify_character_portrait,
-    verify_character_revealed_portrait)
+    verify_character_revealed_portrait, character_revealed_portraits_status)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -130,6 +131,14 @@ def register_routes(app, queue, store):
         asset = await verify_character_revealed_portrait(ident, body, principal, queue)
         response.headers['Cache-Control'] = 'no-store'
         return {'asset_ref':'media:' + asset.id, 'revealed':True}
+
+    @app.post('/api/v1/character-revealed-portraits/status',
+              response_model=CharacterRevealedPortraitBatchProof)
+    async def character_revealed_portraits_batch(body:CharacterRevealedPortraitBatch,
+                                                 response:Response, principal=Depends(read_principal)):
+        result = await character_revealed_portraits_status(body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return result
 
     @app.post('/api/v1/assets/{ident}/character-revealed-portrait-file')
     async def character_revealed_portrait_file(ident:UUID, body:CharacterRevealedPortraitCheck,
