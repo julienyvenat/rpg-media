@@ -31,6 +31,11 @@ secret=issuer.register_service(gm.id,cookies['admin'],'media',{'rpg-hub':['hub:m
     {campaign.id:'gm',other.id:'gm'},True)
 machine_secret=issuer.register_service(gm.id,cookies['admin'],'table',{'rpg-media':['media:read','media:generate']},
     {campaign.id:'gm'},False)
+characters_secret=issuer.register_service(gm.id,cookies['admin'],'characters',
+    {'rpg-media':['media:read'],'rpg-hub':['hub:membership']}, {campaign.id:'gm'},True)
+characters_hub=data/'characters-hub.token'
+characters_hub.touch(mode=0o600)
+characters_hub.write_text(issuer.service_token('characters',characters_secret,'rpg-hub',['hub:membership'])['access_token'])
 token=issuer.service_token('media',secret,'rpg-hub',['hub:membership'])['access_token']
 path=data/'membership.token'
 path.touch(mode=0o600)
@@ -42,6 +47,9 @@ while not server.started:
 result={'origin':origin,'campaign':campaign.id,'other':other.id,'token_file':str(path)}
 result['tokens']={name:issuer.user_token(cookie,'rpg-media')['access_token'] for name,cookie in cookies.items()}
 result['tokens']['table']=issuer.service_token('table',machine_secret,'rpg-media',['media:read','media:generate'])['access_token']
+result['characters_hub_token_file']=str(characters_hub)
+result['tokens']['characters']=issuer.service_token('characters',characters_secret,'rpg-media',['media:read'])['access_token']
+result['character_tokens']={name:issuer.user_token(cookie,'rpg-characters')['access_token'] for name,cookie in cookies.items()}
 print(json.dumps(result),flush=True)
 for line in sys.stdin:
     command=json.loads(line)
@@ -49,6 +57,15 @@ for line in sys.stdin:
         campaigns.remove(actor,campaign.id,alice.id)
     elif command['op']=='revoke_table':
         issuer.revoke_service(gm.id,cookies['admin'],'table')
+    elif command['op']=='revoke_characters':
+        issuer.revoke_service(gm.id,cookies['admin'],'characters')
+    elif command['op']=='unallocate_characters':
+        from sqlmodel import Session
+        from rpg_hub.identity.issuer import ServiceClient
+        with Session(accounts.engine) as session:
+            target=session.get(ServiceClient,'characters')
+            target.campaigns={}
+            session.add(target);session.commit()
     elif command['op']=='stop_http':
         server.should_exit=True
         while server.started and not server.should_exit:
