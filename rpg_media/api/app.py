@@ -32,7 +32,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     store = AssetStore(settings)
     queue=JobQueue(store,configured_providers() if providers is None else providers,
         membership=membership if membership is not None else HubMembership(
-            os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),development=settings.development),
+            os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),
+            secret_file=os.environ.get('MEDIA_HUB_SECRET_FILE'),development=settings.development),
         limits=limits if limits is not None else Limits.from_env())
     identity=IdentityVerifier(settings)
     mcp = create_mcp(queue,store,identity)

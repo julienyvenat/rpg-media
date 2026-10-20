@@ -1,8 +1,12 @@
-"""Current hub membership through rpg-kit, with a deployment-managed machine token file."""
+"""Current hub membership through rpg-kit.
+
+Hub credentials: with ``secret_file`` media obtains and renews its own service tokens (``service_token.py``); otherwise
+it reads a deployment-managed machine token file (development/tests). The secret wins when both are given."""
 from rpg_kit.hub import AsyncHubClient
 from rpg_kit.secrets import read_token_file
 
 from .jobs import JobError
+from .service_token import ServiceTokenProvider
 
 
 class HubMembership:
@@ -10,12 +14,20 @@ class HubMembership:
 
     Returns the current campaign role, ``'active'`` for an unscoped active account, or ``None``."""
 
-    def __init__(self, origin="https://hub.jdr.yvenat.eu", token_file=None, *, transport=None, development=False):
+    def __init__(self, origin="https://hub.jdr.yvenat.eu", token_file=None, *, secret_file=None, transport=None, development=False):
+        self.provider = None
         try:
-            self.client = AsyncHubClient(origin, lambda: read_token_file(token_file),
-                                         development=development, transport=transport)
+            self.client = AsyncHubClient(origin, self._token, development=development, transport=transport)
         except ValueError:
             raise ValueError("Invalid hub origin") from None
+        self._token_file = token_file
+        if secret_file:
+            self.provider = ServiceTokenProvider(self.client.origin, secret_file, transport=transport)
+
+    def _token(self):
+        if self.provider is not None:
+            return self.provider()
+        return read_token_file(self._token_file)
 
     async def __call__(self, principal, campaign):
         try:

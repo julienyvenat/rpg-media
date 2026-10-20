@@ -58,6 +58,26 @@ et quotas : voir [jobs](jobs.md). Réponse d'erreur conforme plateforme,
 request_id corrélé ; codes métier sûrs dans error.details. Quota/budget 429,
 hub/fournisseur indisponible 503, permission 403, entrée invalide 422.
 
+Authentification de media auprès du hub (production) : `MEDIA_HUB_SECRET_FILE`
+pointe vers un fichier privé (mode 600 ou 400, propriétaire = UID du service,
+dossier non lien symbolique sans écriture groupe/autres, mêmes contrôles que
+ci-dessous) contenant **uniquement** le secret du client de service `media`
+enregistré au hub : 32 à 128 caractères ASCII imprimables, un retour à la ligne
+final toléré. Media échange ce secret lui-même (`core/service_token.py`) par
+`POST {MEDIA_HUB_ORIGIN}/api/v1/auth/service-token` avec
+`{"service":"media","secret":...,"audience":"rpg-hub","scopes":["hub:membership"]}`
+(c'est le contrat du hub, voir rpg-hub `docs/service-tokens.md`, et non
+`/oauth/token`, réservé au flux navigateur). Le jeton (<= 300 s) est mis en cache
+jusqu'à 30 s avant expiration, une seule émission à la fois, puis renouvelé ;
+le fichier n'est relu qu'au renouvellement. Après un échec (401, 403, 5xx, réseau,
+réponse invalide), aucune nouvelle requête pendant 5 s ; sur 429, le `Retry-After`
+du hub est respecté (plafonné à 900 s). Secret absent, vide, trop court/long, ou
+fichier trop permissif : aucune requête, générations refusées (`hub_unavailable`).
+Le secret n'apparaît ni dans les logs ni dans les erreurs. Si `MEDIA_HUB_SECRET_FILE`
+est défini, il l'emporte sur `MEDIA_HUB_TOKEN_FILE` ; sinon le comportement
+ci-dessous (jeton fourni, dev/tests) est inchangé. Le serveur MCP
+(`RPG_TOKEN_FILE`) est un autre usage, non concerné.
+
 Pour générer, `MEDIA_HUB_TOKEN_FILE` pointe vers un fichier régulier privé
 (mode 600 ou 400, propriétaire = UID du processus, dans un dossier non lien
 symbolique appartenant à cet UID ou à root, sans écriture groupe/autres),
