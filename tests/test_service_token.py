@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import os
+import traceback
 
 import httpx
 import pytest
@@ -86,7 +88,7 @@ def test_concurrent_callers_share_one_issuance(tmp_path):
     assert set(asyncio.run(run())) == {"JWT1"} and len(hub.tokens) == 1
 
 
-@pytest.mark.parametrize("status,reason", [(401, "hub_unauthorized"), (403, "hub_forbidden"), (500, "hub_unavailable")])
+@pytest.mark.parametrize("status,reason", [(500, "hub_unavailable")])
 def test_failure_is_clear_secret_free_and_not_retried_in_a_tight_loop(tmp_path, status, reason, caplog):
     hub, clock = Hub(status=status), Clock()
     get = provider(tmp_path, hub, clock)
@@ -103,6 +105,73 @@ def test_failure_is_clear_secret_free_and_not_retried_in_a_tight_loop(tmp_path, 
         asyncio.run(get())
     assert len(hub.tokens) == 2
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("status,reason", [(401, "hub_unauthorized"), (403, "hub_forbidden")])
+def test_auth_refusal_one_request_per_300s_and_secret_free(tmp_path, status, reason, caplog):
+    hub, clock = Hub(status=status), Clock()
+    get = provider(tmp_path, hub, clock)
+    caplog.set_level(logging.DEBUG)
+    for _ in range(60):
+        with pytest.raises(ServiceTokenError) as info:
+            asyncio.run(get())
+        assert info.value.reason == reason and SECRET not in repr(info.value) and info.value.__cause__ is None
+        clock.now += 5
+    assert len(hub.tokens) == 1                      # 300 s of traffic, a single request
+    clock.now += 1
+    with pytest.raises(ServiceTokenError):
+        asyncio.run(get())
+    assert len(hub.tokens) == 2                      # fallback delay elapsed
+    assert SECRET not in caplog.text
+    assert SECRET not in repr(vars(get))             # only the file signature is kept
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_refusal_ends_when_secret_file_changes(tmp_path, status):
+    hub, clock = Hub(status=status), Clock()
+    get = provider(tmp_path, hub, clock)
+    with pytest.raises(ServiceTokenError):
+        asyncio.run(get())
+    with pytest.raises(ServiceTokenError):
+        asyncio.run(get())
+    assert len(hub.tokens) == 1
+    path = tmp_path / "hub.secret"
+    new = "N3W-" + "y" * 40 + "\n"
+    path.write_text(new)                             # same mtime tick possible, but size/inode differ
+    hub.status = 200
+    assert asyncio.run(get()) == "JWT2" and len(hub.tokens) == 2   # immediate, no waiting
+    assert json.loads(hub.tokens[1].content)["secret"] == new.strip()
+
+
+def test_auth_refusal_detects_same_size_rewrite_via_mtime(tmp_path):
+    hub, clock = Hub(status=401), Clock()
+    get = provider(tmp_path, hub, clock)
+    with pytest.raises(ServiceTokenError):
+        asyncio.run(get())
+    path = tmp_path / "hub.secret"
+    st = path.stat()
+    path.write_text("Z" * 40 + "\n")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    with pytest.raises(ServiceTokenError):
+        asyncio.run(get())
+    assert len(hub.tokens) == 2
+
+
+def test_blocked_calls_raise_fresh_exceptions(tmp_path):
+    for status in (401, 500, 429):
+        hub, clock = Hub(status=status), Clock()
+        get = provider(tmp_path, hub, clock)
+        errors = []
+        for _ in range(4):
+            with pytest.raises(ServiceTokenError) as info:
+                asyncio.run(get())
+            errors.append(info.value)
+        assert len({id(e) for e in errors[1:]}) == 3 and errors[1] is not errors[0]
+        assert len(hub.tokens) == 1
+        depths = {len(traceback.extract_tb(e.__traceback__)) for e in errors[1:]}
+        assert len(depths) == 1                      # traceback does not grow call after call
+        for e in errors[1:]:
+            assert e.reason == errors[0].reason and e.__cause__ is None and e.__suppress_context__
 
 
 def test_rate_limit_honours_retry_after_then_recovers(tmp_path):

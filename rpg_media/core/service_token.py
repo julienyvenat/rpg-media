@@ -3,9 +3,11 @@
 Reproduit l'échange backend de table : ``POST /api/v1/auth/service-token`` avec
 ``{service, secret, audience, scopes}``. Le jeton (TTL hub <= 300 s) est mis en cache jusqu'à ~30 s avant son
 expiration ; une seule émission concurrente ; après un échec, aucune nouvelle requête avant un délai (``Retry-After``
-du hub respecté pour un 429). Le secret n'est ni journalisé ni présent dans une exception."""
+du hub respecté pour un 429). Après un 401/403 (secret erroné ou révoqué), aucune nouvelle requête tant que le fichier de
+secret n'a pas changé (mtime_ns, inode, taille) ou que ``AUTH_BACKOFF`` s ne se sont pas écoulées. Le secret n'est ni journalisé ni présent dans une exception."""
 import asyncio
 import json
+import os
 from time import monotonic
 
 import httpx
@@ -17,6 +19,7 @@ SCOPES = ["hub:membership"]
 PATH = "/api/v1/auth/service-token"
 MARGIN = 30.0
 FAILURE_BACKOFF = 5.0
+AUTH_BACKOFF = 300.0
 MAX_BACKOFF = 900.0
 MAX_RESPONSE_BYTES = 16384
 SECRET_FILE_MAX_BYTES = 256
@@ -47,7 +50,7 @@ class ServiceTokenProvider:
     def __init__(self, origin, secret_file, *, transport=None, clock=monotonic):
         self.origin, self.secret_file, self.transport, self.clock = origin, secret_file, transport, clock
         self._token, self._valid_until = None, 0.0
-        self._blocked_until, self._blocked_error = 0.0, None
+        self._blocked_until, self._blocked_error, self._blocked_sig = 0.0, None, None
         self._lock, self._loop = None, None
 
     def __repr__(self):
@@ -64,25 +67,40 @@ class ServiceTokenProvider:
             now = self.clock()
             if self._token is not None and now < self._valid_until:
                 return self._token
-            if now < self._blocked_until:
-                raise self._blocked_error
+            sig = self._file_signature()
+            if now < self._blocked_until and (self._blocked_sig is None or sig == self._blocked_sig):
+                # Nouvelle instance à chaque appel : pas de traceback qui grossit, pas de contexte conservé.
+                raise ServiceTokenError(self._blocked_error.reason) from None
             try:
                 self._token, ttl = await self._fetch()
             except ServiceTokenError as error:
                 self._token = None
-                self._block(error, getattr(error, "retry_after", None))
+                self._block(error, getattr(error, "retry_after", None), sig)
                 raise
             except PrivateFileError:
                 # Fichier absent/illisible : pas de requête hub, relecture possible rapidement mais pas en boucle serrée.
                 self._token = None
                 raise
             self._valid_until = self.clock() + ttl
-            self._blocked_until = 0.0
+            self._blocked_until, self._blocked_sig = 0.0, None
             return self._token
 
-    def _block(self, error, retry_after):
-        delay = FAILURE_BACKOFF if retry_after is None else min(max(float(retry_after), FAILURE_BACKOFF), MAX_BACKOFF)
+    def _file_signature(self):
+        """Signature du fichier de secret (jamais son contenu) ; None si absent/illisible."""
+        try:
+            st = os.stat(self.secret_file)
+        except (OSError, TypeError, ValueError):
+            return None
+        return st.st_mtime_ns, st.st_ino, st.st_size
+
+    def _block(self, error, retry_after, sig=None):
+        auth = error.reason in ("hub_unauthorized", "hub_forbidden") and sig is not None
+        if auth:
+            delay = AUTH_BACKOFF
+        else:
+            delay = FAILURE_BACKOFF if retry_after is None else min(max(float(retry_after), FAILURE_BACKOFF), MAX_BACKOFF)
         self._blocked_until, self._blocked_error = self.clock() + delay, error
+        self._blocked_sig = sig if auth else None
 
     async def _fetch(self):
         secret = read_hub_secret(self.secret_file)

@@ -70,7 +70,9 @@ avec détail `hub_unavailable`), hors correction ci-dessous :
 - `MEDIA_HUB_SECRET_FILE` (nouveau) : secret du client de service `media` du hub
   (fichier privé 600, un secret de 32 à 128 caractères ASCII). Media obtient et
   renouvelle seul ses jetons de service (aud rpg-hub, scope hub:membership) ;
-  il l'emporte sur `MEDIA_HUB_TOKEN_FILE`, conservé pour dev/tests. Détails dans
+  il l'emporte sur `MEDIA_HUB_TOKEN_FILE`, conservé pour dev/tests. Après un 401/403
+  du hub, pas de nouvelle requête avant réécriture du fichier ou 300 s (5 s pour
+  les autres échecs). Détails dans
   [docs/rest.md](docs/rest.md).
 - Fichiers de jeton (`RPG_TOKEN_FILE`, `MEDIA_HUB_TOKEN_FILE`) : propriétaire =
   UID du processus, mode 600 ou 400, dossier contenant non lien symbolique,

@@ -69,8 +69,15 @@ final toléré. Media échange ce secret lui-même (`core/service_token.py`) par
 (c'est le contrat du hub, voir rpg-hub `docs/service-tokens.md`, et non
 `/oauth/token`, réservé au flux navigateur). Le jeton (<= 300 s) est mis en cache
 jusqu'à 30 s avant expiration, une seule émission à la fois, puis renouvelé ;
-le fichier n'est relu qu'au renouvellement. Après un échec (401, 403, 5xx, réseau,
-réponse invalide), aucune nouvelle requête pendant 5 s ; sur 429, le `Retry-After`
+le fichier n'est relu qu'au renouvellement. Après un 401/403 (secret erroné ou
+révoqué), aucune nouvelle requête tant que le fichier de secret n'a pas changé
+(`st_mtime_ns`, inode, taille, relus à chaque tentative ; seule cette signature
+est conservée, jamais le secret) ou que 300 s ne se sont pas écoulées : un
+secret corrigé est pris en compte immédiatement et media ne fait pas bloquer
+le hub (10 échecs/15 min par service+IP, 30/15 min par IP) pour les autres
+services. Après un autre échec (5xx, réseau, réponse invalide), aucune nouvelle
+requête pendant 5 s ; pendant tout repli, chaque appel lève une nouvelle
+`ServiceTokenError` de même `reason`. Sur 429, le `Retry-After`
 du hub est respecté (plafonné à 900 s). Secret absent, vide, trop court/long, ou
 fichier trop permissif : aucune requête, générations refusées (`hub_unavailable`).
 Le secret n'apparaît ni dans les logs ni dans les erreurs. Si `MEDIA_HUB_SECRET_FILE`
