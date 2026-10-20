@@ -130,3 +130,15 @@ Modèles personnels images/voix : [association OpenRouter](personal-models.md), 
 Publication MJ : `PATCH /api/v1/assets/{uuid}/visibility`, scope `media:generate`,
 version et reçu persistants ; [contrat et preuve hub réelle](visibility.md).
 Les lectures de campagne vérifient le hub et cachent tout asset non révélé aux joueurs, même au créateur.
+
+Diagnostic `campaign_not_allocated` : quand le hub répond 403 explicite au contrôle
+d'appartenance d'une campagne (client `media` non alloué à cette campagne), media
+n'accorde rien via elle, ignore cette campagne et journalise un avertissement
+JSON `{"event":"campaign_not_allocated","level":"WARNING","campaign":"<id>"}`
+(un par campagne et par lecture ; ni jeton, ni sujet, ni secret). Symptôme côté
+utilisateur : 404 sur les assets de cette campagne et listes vides, sans autre
+erreur. À vérifier, dans l'ordre : le client de service `media` est-il alloué à
+la campagne au hub (ou enregistré avec `--all-campaigns`) ; le jeton machine
+porte-t-il bien le scope `hub:membership` (audience `rpg-hub`) ; le client
+n'est-il pas désactivé. Les autres échecs hub (5xx, réseau, réponse invalide)
+restent des 503 `hub_unavailable`, jamais cet événement.

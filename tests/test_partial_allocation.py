@@ -137,3 +137,32 @@ def test_unscoped_check_403_is_still_unavailable(tmp_path):
     assert not isinstance(info.value, CampaignNotAllocated)
     with pytest.raises(CampaignNotAllocated):
         asyncio.run(check({'sub': 'user/alice'}, ALLOCATED))
+
+
+@pytest.mark.parametrize('answer', [
+    {'active': True, 'role': 'player'},
+    {'active': False, 'role': None}])
+def test_hub_role_overrides_jwt_claimed_gm(env, answer):
+    """The JWT claims gm on ALLOCATED but the hub says player/inactive: access is refused."""
+    client, key, hub, assets = env
+    hub.__class__.__call__, original = (lambda self, request: httpx.Response(200, json={
+        'subject': request.url.params['subject'], 'campaign_ref': request.url.params['campaign_ref'], **answer})), \
+        hub.__class__.__call__
+    try:
+        assert status(client, key, assets[ALLOCATED]) == 404
+        assert status(client, key, assets[ALLOCATED], '/file') == 404
+        assert client.get('/api/v1/assets', headers=user(key)).json()['total'] == 0
+    finally:
+        hub.__class__.__call__ = original
+
+
+def test_campaign_not_allocated_is_logged_once_per_campaign_without_secrets(env, caplog):
+    import logging
+    client, key, hub, assets = env
+    with caplog.at_level(logging.WARNING, logger='rpg.media'):
+        assert status(client, key, assets[ALLOCATED]) == 200
+    records = [r for r in caplog.records if getattr(r, 'event', None) == 'campaign_not_allocated']
+    assert sorted(r.campaign for r in records) == [OTHER1, OTHER2]
+    from rpg_media.core.observability import JsonFormatter
+    out = ' '.join(JsonFormatter().format(r) for r in records)
+    assert 'campaign_not_allocated' in out and 'PRIVATE_TOKEN' not in out and 'user/alice' not in out
