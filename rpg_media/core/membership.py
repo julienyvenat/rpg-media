@@ -2,11 +2,23 @@
 
 Hub credentials: with ``secret_file`` media obtains and renews its own service tokens (``service_token.py``); otherwise
 it reads a deployment-managed machine token file (development/tests). The secret wins when both are given."""
-from rpg_kit.hub import AsyncHubClient
+from rpg_kit.hub import AsyncHubClient, HubUnavailable
 from rpg_kit.secrets import read_token_file
 
 from .jobs import JobError
 from .service_token import ServiceTokenProvider
+
+
+class CampaignNotAllocated(JobError):
+    """The hub answered an explicit HTTP 403 to a campaign-scoped check: ``media`` is not allocated on that campaign.
+
+    Still a ``JobError('hub_unavailable')`` (fail closed) for every caller; only ``AssetVisibility.read_actor`` looks at
+    it, to drop that one campaign (no access through it, never a grant). Raised only for status 403 with a service token
+    already obtained: token-provider failures (including a 401/403 on ``/auth/service-token``), 401, 429, 5xx, network
+    errors and invalid answers stay plain ``hub_unavailable``."""
+
+    def __init__(self):
+        super().__init__("hub_unavailable")
 
 
 class HubMembership:
@@ -33,6 +45,10 @@ class HubMembership:
         try:
             # rpg-kit sends and expects campaign_ref '' for "no campaign", as the hub answers.
             membership = await self.client.check(principal["sub"], campaign or "")
+        except HubUnavailable as error:
+            if campaign and error.reason == "hub_forbidden":
+                raise CampaignNotAllocated() from None
+            raise JobError("hub_unavailable") from None
         except Exception:
             # HubUnavailable.reason (hub_forbidden, token_insecure...) is not exposed to clients.
             raise JobError("hub_unavailable") from None

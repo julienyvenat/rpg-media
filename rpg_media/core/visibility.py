@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from rpg_kit.identity import require_scope
 from .jobs import JobError
+from .membership import CampaignNotAllocated
 from .models import Asset, VisibilityReceipt
 
 
@@ -35,7 +36,12 @@ class AssetVisibility:
         result = deepcopy(principal)
         result['campaigns'] = {}
         for campaign, claimed in principal.get('campaigns', {}).items():
-            if await self.current(principal, campaign) == claimed:
+            try:
+                current = await self.current(principal, campaign)
+            except CampaignNotAllocated:
+                # Explicit hub 403: media is not allocated on this campaign. No access through it; never a grant.
+                continue
+            if current == claimed:
                 result['campaigns'][campaign] = claimed
         return result
 
