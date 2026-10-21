@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import traceback
 
 import httpx
@@ -269,3 +270,66 @@ def test_create_app_reads_media_hub_secret_file(tmp_path, monkeypatch):
     monkeypatch.delenv("MEDIA_HUB_TOKEN_FILE", raising=False)
     app = create_app(Settings(tmp_path / "data", "sqlite:///" + str(tmp_path / "m.sqlite")), run_worker=False)
     assert app.state.queue.membership.provider is not None
+
+
+def _capture_server(handler_body):
+    """Tiny real HTTP server on 127.0.0.1 recording every request (method, path, body)."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.command, self.path, self.rfile.read(int(self.headers.get("content-length", 0)))))
+            status, payload = handler_body()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, seen
+
+
+def test_environment_proxies_are_never_used_for_the_secret(tmp_path, monkeypatch):
+    """trust_env=False: HTTP(S)_PROXY / ALL_PROXY must not capture the secret-bearing token request."""
+    hub, hub_seen = _capture_server(lambda: (200, json.dumps(
+        {"access_token": "JWTREAL", "token_type": "Bearer", "expires_in": 300}).encode()))
+    proxy, proxy_seen = _capture_server(lambda: (502, b"{}"))
+    try:
+        proxy_url = "http://127.0.0.1:%d" % proxy.server_address[1]
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+            monkeypatch.setenv(name, proxy_url)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "does-not-exist.pem"))
+        get = ServiceTokenProvider("http://127.0.0.1:%d" % hub.server_address[1], secret_file(tmp_path))
+        assert asyncio.run(get()) == "JWTREAL"
+    finally:
+        hub.shutdown()
+        proxy.shutdown()
+    assert proxy_seen == []                       # the proxy never saw the secret
+    assert len(hub_seen) == 1 and hub_seen[0][1] == "/api/v1/auth/service-token"
+    assert SECRET.encode() in hub_seen[0][2]      # it reached the hub directly
+
+
+def test_token_client_is_built_without_trust_env_or_redirects(tmp_path, monkeypatch):
+    """Direct lock on the constructed client, whatever the (mock) transport hides."""
+    built = []
+    real = httpx.AsyncClient
+
+    class Spy(real):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Spy)
+    get = provider(tmp_path, Hub())
+    assert asyncio.run(get()) == "JWT1"
+    assert len(built) == 1
+    assert built[0].trust_env is False and built[0].follow_redirects is False
