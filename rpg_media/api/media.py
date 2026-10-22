@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import Field
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation
@@ -15,7 +15,7 @@ from rpg_media.core.personal import PersonalInput
 from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
     CharacterPortraitGeneration, CharacterRevealedPortraitCheck, CharacterRevealedPortraitProof,
     CharacterRevealedPortraitBatch, CharacterRevealedPortraitBatchProof,
-    character_portrait_job, submit_character_portrait, verify_character_portrait,
+    character_portrait_job, character_portrait_owner, submit_character_portrait, verify_character_portrait,
     verify_character_revealed_portrait, character_revealed_portraits_status)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
@@ -88,6 +88,29 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    @app.post('/api/v1/character-portraits/choices')
+    async def character_portrait_choices(body: CharacterPortraitCheck, response: Response,
+            limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+            principal=Depends(read_principal)):
+        await character_portrait_owner(body, principal, queue)
+        from rpg_media.core.models import Asset, Job
+        with Session(store.engine) as session:
+            candidates = session.exec(select(Asset).where(Asset.owner_sub==body.owner_sub,
+                Asset.campaign_ref==body.campaign_ref, Asset.type=='portrait',
+                Asset.mime.in_(['image/png','image/jpeg'])).order_by(Asset.id).limit(10001)).all()
+            if len(candidates)>10000: raise HTTPException(503)
+            visible=[]
+            for asset in candidates:
+                jobs=session.exec(select(Job).where(Job.owner_sub==body.owner_sub,
+                    Job.campaign_ref==body.campaign_ref, Job.request_fingerprint==asset.request_fingerprint,
+                    Job.status=='done')).all()
+                if any(asset.id in job.asset_ids for job in jobs):
+                    title=next((asset.title[key] for key in ('fr','en') if isinstance(asset.title.get(key),str) and asset.title[key]),None)
+                    visible.append({'asset_ref':'media:'+asset.id,
+                        'label':(title or 'Portrait du '+asset.created_at.strftime('%d/%m/%Y'))[:200]})
+        response.headers['Cache-Control']='no-store'
+        return {'items':visible[offset:offset+limit],'total':len(visible),'limit':limit,'offset':offset}
+
     @app.post('/api/v1/character-portraits/jobs', status_code=202,
               response_model=JobView, response_model_exclude_unset=True)
     async def character_portrait_generate(body:CharacterPortraitGeneration,response:Response,
