@@ -88,6 +88,8 @@ def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
 
 
 def register_routes(app, queue, store):
+    from .imports import attach_imports
+    attach_imports(app,queue,store)
     @app.post('/api/v1/character-portraits/choices')
     async def character_portrait_choices(body: CharacterPortraitCheck, response: Response,
             limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
@@ -240,7 +242,7 @@ def register_routes(app, queue, store):
     @app.get('/api/v1/assets',response_model=AssetPage)
     async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
-               type:Literal['portrait','scene','battlemap','cover','voice']|None=None,
+               type:Literal['portrait','scene','battlemap','cover','voice','music']|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
         actor = await queue.visibility.read_actor(principal)

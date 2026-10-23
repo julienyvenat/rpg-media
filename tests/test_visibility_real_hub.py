@@ -1,5 +1,6 @@
 """Real hub issuer/JWKS/live membership → actual media job → publication/revocation."""
 import asyncio
+import jwt
 from dataclasses import replace
 import json
 import os
@@ -74,10 +75,16 @@ def test_real_job_publish_revoke_exclusion_machine_and_outage(real_hub,settings,
         assert client.get(path,headers=auth['alice']).status_code==404
         assert client.get(path+'/file',headers=auth['alice']).status_code==404
         body={'revealed':True,'operation_id':str(uuid4()),'expected_version':1}
-        assert client.patch(other+'/visibility',headers=auth['table'],json=body).status_code==404
-        response=client.patch(path+'/visibility',headers=auth['table'],json=body)
+        assert client.patch(other+'/visibility',headers=auth['table'],json=body).status_code==403
+        assert client.patch(path+'/visibility',headers=auth['table'],json=body).status_code==403
+        owner=jwt.decode(hub['tokens']['admin'],options={'verify_signature':False})['sub']
+        shared=body|{'owner_sub':owner,'campaign_ref':hub['campaign']}
+        presentation='/api/v1/presentation-assets/'+path.split('/')[-1]+'/visibility'
+        foreign='/api/v1/presentation-assets/'+other.split('/')[-1]+'/visibility'
+        assert client.patch(foreign,headers=auth['table'],json=shared).status_code==404
+        response=client.patch(presentation,headers=auth['table'],json=shared)
         assert response.status_code==200,response.text
-        assert client.patch(path+'/visibility',headers=auth['table'],json=body).json()==response.json()
+        assert client.patch(presentation,headers=auth['table'],json=shared).json()==response.json()
         assert client.get(path+'/file',headers=auth['alice']).content==original
         after=client.get(path,headers=auth['alice']).json()
         assert after['provenance']==before['provenance'] and after['content_sha256']==before['content_sha256']
@@ -94,7 +101,7 @@ def test_real_job_publish_revoke_exclusion_machine_and_outage(real_hub,settings,
         assert client.get(path+'/file',headers=auth['alice']).status_code==404
         assert client.get('/api/v1/assets',headers=auth['alice']).json()['total']==0
         command('revoke_table')
-        assert client.patch(path+'/visibility',headers=auth['table'],json=body).status_code==404
+        assert client.patch(presentation,headers=auth['table'],json=shared).status_code==403
         proc.terminate();proc.wait(timeout=10)
         assert client.get(path,headers=auth['admin']).status_code==503
         assert client.patch(path+'/visibility',headers=auth['admin'],json=body).status_code==503

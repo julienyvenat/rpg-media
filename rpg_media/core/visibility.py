@@ -55,7 +55,7 @@ class AssetVisibility:
             raise HTTPException(404)
         return asset
 
-    async def change(self, ident, body, principal):
+    async def change(self, ident, body, principal, *, authorize=None):
         try:
             require_scope(principal, 'media:generate')
         except PermissionError:
@@ -74,6 +74,7 @@ class AssetVisibility:
             raise HTTPException(404)
         if claimed != 'gm':
             raise HTTPException(403)
+        if authorize is not None: await authorize()
         request = body.model_dump(mode='json')
         operation = str(body.operation_id)
         # SQLite serialization makes version check, receipt and publication indivisible.

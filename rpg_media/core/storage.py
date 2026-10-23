@@ -16,7 +16,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from rpg_media.config import Settings
 from .models import Asset
 
-TYPES = {"portrait", "scene", "battlemap", "cover", "voice"}
+TYPES = {"portrait", "scene", "battlemap", "cover", "voice", "music"}
 EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav"}
 
 
@@ -70,9 +70,9 @@ class AssetStore:
         if (not content or len(content) > self.settings.max_asset_bytes or mime not in EXTENSIONS
                 or metadata.get("type") not in TYPES or metadata.get("lang", "en") not in ("en", "fr")):
             raise ValueError("Invalid asset")
-        if metadata["type"] == "voice" and not mime.startswith("audio/"):
+        if metadata["type"] in ("voice", "music") and not mime.startswith("audio/"):
             raise ValueError("Invalid asset format")
-        if metadata["type"] != "voice" and not mime.startswith("image/"):
+        if metadata["type"] not in ("voice", "music") and not mime.startswith("image/"):
             raise ValueError("Invalid asset format")
         if mime.startswith("image/"):
             try:

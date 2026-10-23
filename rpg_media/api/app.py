@@ -62,7 +62,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     app.state.queue = queue
 
     def error(request, status, headers=None, reason=None):
-        codes = {400:'bad_request',401:"unauthorized", 403:"forbidden", 404:"not_found",409:'conflict',
+        codes = {400:'bad_request',401:"unauthorized", 403:"forbidden", 404:"not_found",409:'conflict',413:'payload_too_large',
                  422:"validation_error",429:'rate_limited',500:"internal_error",503:'service_unavailable'}
         return JSONResponse({"error":{"code":codes.get(status,"bad_request"), "message":"Request failed", "details":[{'code':reason}] if reason else []},
                              "request_id":request.state.request_id}, status_code=status, headers=headers)
