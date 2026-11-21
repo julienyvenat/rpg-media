@@ -19,7 +19,8 @@ Préfixe `/api/v1/campaigns/{campaign_id}/ambiance` (état **en mémoire du proc
 | Route | Droit | Effet |
 |---|---|---|
 | `GET /sounds` | membre, `media:read` | préréglages de sons (id, url) |
-| `GET /scenes` | membre, `media:read` | scènes de la campagne |
+| `GET /scenes` | membre, `media:read` | scènes de la campagne ; hors MJ, seulement les scènes **ouvertes** (filtrage serveur) |
+| `GET /scenes/{scene_id}` | membre, `media:read` | une scène ; hors MJ, 404 si non ouverte (identique à une scène absente) |
 | `PUT /scenes/{scene_id}` | MJ, `media:generate` | crée une scène (`name`, `opening`, `visuals`, `sound`) → 201 ; 409 si elle existe |
 | `PUT /scenes/{scene_id}/visual` | MJ | choisit le visuel (`asset_id` parmi ceux de la scène) |
 | `POST /scenes/{scene_id}/open` | MJ | narration d'ouverture (job voix, défaut `fake-speech`) → 202 ; un refus est consigné dans `narration.error` |

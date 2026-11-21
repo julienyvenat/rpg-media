@@ -37,7 +37,7 @@ class OpenInput(BaseModel):
 
 def scene_view(board: AmbianceBoard, scene: Scene):
     return {"id": scene.id, "name": scene.name, "opening": scene.opening, "visuals": list(scene.visuals),
-            "visual": scene.visual, "sound": scene.sound, "sound_url": board.sound_url(scene.id)}
+            "visual": scene.visual, "sound": scene.sound, "sound_url": board.sound_url(scene.id), "opened": scene.opened}
 
 
 def register_ambiance(app, queue, presets):
@@ -53,6 +53,7 @@ def register_ambiance(app, queue, presets):
         role = await queue.authorize(principal, campaign, submitting=gm)
         if gm and role != "gm":
             raise JobError("forbidden")
+        return role
 
     @app.get("/api/v1/campaigns/{campaign_id}/ambiance/sounds")
     async def sounds(campaign_id: str, response: Response, principal=Depends(read_principal)):
@@ -64,10 +65,22 @@ def register_ambiance(app, queue, presets):
     @app.get("/api/v1/campaigns/{campaign_id}/ambiance/scenes")
     async def scenes(campaign_id: str, response: Response, principal=Depends(read_principal)):
         campaign = campaign_reference(campaign_id)
-        await member(campaign, principal)
+        role = await member(campaign, principal)
         value = board(campaign)
         response.headers["Cache-Control"] = "no-store"
-        return {"items": [scene_view(value, s) for s in value.scenes.values()]}
+        # Filtrage côté serveur : hors MJ, seules les scènes ouvertes sont renvoyées (champs et identifiants).
+        return {"items": [scene_view(value, s) for s in value.scenes.values() if role == "gm" or s.opened]}
+
+    @app.get("/api/v1/campaigns/{campaign_id}/ambiance/scenes/{scene_id}")
+    async def get_scene(campaign_id: str, scene_id: str, response: Response, principal=Depends(read_principal)):
+        campaign = campaign_reference(campaign_id)
+        role = await member(campaign, principal)
+        value = board(campaign)
+        response.headers["Cache-Control"] = "no-store"
+        found = value.scene(scene_id)
+        if role != "gm" and not found.opened:
+            raise AmbianceError("scene_not_found")  # même réponse qu'une scène absente : pas de fuite d'existence
+        return scene_view(value, found)
 
     @app.put("/api/v1/campaigns/{campaign_id}/ambiance/scenes/{scene_id}", status_code=201)
     async def put_scene(campaign_id: str, scene_id: str, body: SceneInput, response: Response,
