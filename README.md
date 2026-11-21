@@ -32,7 +32,7 @@ python3.10 -m venv .venv
 .venv/bin/pip install -e ".[dev,integration]"
 echo "1cba45d139ae7a4abb571dd66b20755260de1303f5260f0f0e3c799684e835b1  vendor/rpg_kit-0.1.1-py3-none-any.whl" | sha256sum -c -
 .venv/bin/pip install --no-index --no-deps --force-reinstall vendor/rpg_kit-0.1.1-py3-none-any.whl
-.venv/bin/pytest
+.venv/bin/pytest      # les 4 tests « vrai hub » exigent les dépôts frères ../rpg-hub et ../rpg-characters
 .venv/bin/rpg-media serve      # http://127.0.0.1:8000 : /healthz, /api/docs, /mcp
 .venv/bin/rpg-media mcp        # MCP en stdio
 ```

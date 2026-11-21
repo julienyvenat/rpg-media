@@ -21,8 +21,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27,<1"]
 integration = ["argon2-cffi", "alembic", "psycopg[binary]"]
+# dev inclut integration : les tests « vrai hub » lancent rpg-hub avec ce même interpréteur (argon2, alembic, psycopg).
+dev = ["pytest>=8", "httpx>=0.27,<1", "rpg-media[integration]"]
 
 [project.scripts]
 rpg-media = "rpg_media.cli:main"
