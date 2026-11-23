@@ -64,3 +64,14 @@ class VisibilityReceipt(SQLModel, table=True):
     asset_id: str
     request: dict = Field(sa_column=Column(JSON, nullable=False))
     result: dict = Field(sa_column=Column(JSON, nullable=False))
+
+
+class LiveSpeechSpend(SQLModel, table=True):
+    """Upper-bound reservation of one paid live synthesis (no asset, no job); the text itself is never stored."""
+    id: str = Field(default_factory=lambda: "live-speech/" + str(uuid4()), primary_key=True)
+    provider: str
+    campaign_ref: str = Field(index=True)
+    owner_sub: str
+    characters: int
+    estimated_eur_micros: int
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

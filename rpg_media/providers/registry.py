@@ -1,14 +1,18 @@
 import os
 
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
-from .speech import FakeSpeechProvider
+from .speech import FakeSpeechProvider, OpenAISpeechProvider
+from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
 from .openrouter_speech import OpenRouterSpeechProvider
 
 
 class ProviderRegistry(dict):
     """Approved model instances; keys remain stable when campaign defaults change."""
-    def __init__(self, *args, image_models=(), default_image_model=None, speech_models=(), default_speech_model=None, **kwargs):
+    def __init__(self, *args, image_models=(), default_image_model=None, speech_models=(), default_speech_model=None,
+                 live_speech_provider="piper-speech", **kwargs):
         super().__init__(*args, **kwargs)
+        # Live narration (table voice): Piper unless the operator explicitly chose the paid OpenAI option.
+        self.live_speech_provider = live_speech_provider
         self.image_models = tuple(image_models)
         self.default_image_model = default_image_model
         self.speech_models = tuple(speech_models)
@@ -33,8 +37,24 @@ def configured_providers():
     speech_default = os.environ.get('MEDIA_OPENROUTER_SPEECH_MODEL') or (speech_models[0] if speech_models else None)
     if speech_default is not None and speech_default not in speech_models:
         raise ValueError('Default speech model must be operator approved')
+    live = os.environ.get("MEDIA_LIVE_SPEECH_PROVIDER", "piper-speech")
+    if live not in ("piper-speech", "openai-speech", "fake-speech"):
+        raise ValueError("Invalid live speech provider")
     providers=ProviderRegistry({"fake-image":FakeImageProvider(),"fake-speech":FakeSpeechProvider()},
-                              image_models=models,default_image_model=default, speech_models=speech_models,default_speech_model=speech_default)
+                              image_models=models,default_image_model=default, speech_models=speech_models,default_speech_model=speech_default,
+                              live_speech_provider=live)
+    piper = os.environ.get("MEDIA_PIPER_URL")
+    if piper:
+        voices = tuple(v.strip() for v in os.environ.get("MEDIA_PIPER_VOICES", "").split(",") if v.strip())
+        providers["piper-speech"] = PiperSpeechProvider(url=piper, voice=os.environ.get("MEDIA_PIPER_VOICE", DEFAULT_VOICE),
+            voices=voices, timeout=float(os.environ.get("MEDIA_PIPER_TIMEOUT", "30")))
+    # Paid option (VOX-5): off unless enabled explicitly; MEDIA_BUDGET_EUR (default 0) still bounds every call.
+    enabled = os.environ.get("MEDIA_OPENAI_SPEECH_ENABLED", "false")
+    if enabled not in ("true", "false"):
+        raise ValueError("Invalid OpenAI speech setting")
+    if enabled == "true" and os.environ.get("OPENAI_API_KEY"):
+        providers["openai-speech"] = OpenAISpeechProvider(api_key=os.environ["OPENAI_API_KEY"],
+            model=os.environ.get("MEDIA_OPENAI_SPEECH_MODEL", "tts-1"))
     key=os.environ.get("OPENROUTER_API_KEY")
     if key:
         for model in models:

@@ -57,3 +57,66 @@ Migration additive SQLite : ancienne table asset reçoit
 métadonnées préservées, reprise idempotente testée. Aucun fichier ancien n'est
 supprimé. Les nouvelles métadonnées sont aussi disponibles pour dimensions,
 grille et style des images.
+
+## Lot 5 — Piper par défaut, voix en direct pour la table
+
+**Piper (VOX-1).** `PiperSpeechProvider` (`piper-speech`) rejoint `SpeechProvider` à côté
+d'OpenAI et du faux fournisseur. Il appelle le serveur HTTP officiel de
+[piper-tts](https://github.com/OHF-Voice/piper1-gpl) ≥ 1.5 (`python -m piper.http_server`) :
+`POST {MEDIA_PIPER_URL}/synthesize` avec `{"text","voice"}`, réponse WAV mono 16 bits validée
+par `validate_audio`. Aucune clé, coût nul, pas de redirection, réponse bornée. Une seule voix
+française au départ : `fr_FR-siwis-medium` (`MEDIA_PIPER_VOICE`). `voice_id` choisit une voix
+installée listée dans `MEDIA_PIPER_VOICES` ; toute autre valeur (par ex. `alloy`) reprend la voix
+par défaut. Pour un job `/api/v1/speech`, `provider` vaut `default` s'il est omis : Piper s'il est
+configuré, sinon la liste OpenRouter approuvée (comportement précédent).
+
+**Hébergement (VOX-6).** rpg-media et Piper tournent sur le PC à GTX 1080, car le NAS est trop
+faible : `docker compose -f compose.yaml -f compose.piper.yaml up -d`. L'image
+`docker/piper/Dockerfile` installe `piper-tts[http]==1.8.0` et télécharge la voix à la
+construction. Piper n'est joignable que par rpg-media, sur le réseau privé (HTTP accepté pour cette
+seule origine). Sur CPU, Siwis medium synthétise déjà plus vite que le temps réel ; `--cuda`
+demande `onnxruntime-gpu` et le runtime NVIDIA. Kokoro, plus naturel, reste à essayer si Piper
+déçoit : il suffirait d'un autre `SpeechProvider`.
+
+**Licences.** Piper est sous GPL-3.0 : il est exécuté comme service séparé et n'est ni importé ni
+lié par rpg-media. La voix Siwis est entraînée sur la
+[SIWIS French Speech Synthesis Database](https://datashare.is.ed.ac.uk/handle/10283/2353)
+(Université d'Édimbourg), sous licence **CC-BY 4.0** selon la
+[fiche du modèle](https://huggingface.co/rhasspy/piper-voices/blob/main/fr/fr_FR/siwis/medium/MODEL_CARD).
+Elle est finetunée depuis le modèle anglais `hifi_tts_92`. L'usage commercial est permis, à
+condition de créditer la source. À revérifier avant toute diffusion publique ou commerciale,
+comme le demande le CDC.
+
+**OpenAI, option payante (VOX-5).** Désactivée par défaut : la présence d'`OPENAI_API_KEY` ne
+suffit pas, il faut aussi `MEDIA_OPENAI_SPEECH_ENABLED=true`. Même activée, chaque appel réserve
+sa borne avant l'envoi (prix public : 15 $ par million de caractères pour `tts-1`, 30 $ pour
+`tts-1-hd`, converti par `MEDIA_USD_TO_EUR`). Cette réserve est prise dans le même budget global
+`MEDIA_BUDGET_EUR`, qui vaut 0 € par défaut : sans budget explicite, l'appel est refusé
+(`budget_exceeded`) et rien n'est facturé.
+
+**Voix en direct (VOX-3).** `POST /api/v1/speech/live` (scope `media:generate` et rôle courant
+dans la campagne, comme un job) :
+
+```json
+{"campaign_ref": "campaign/<id>", "text": "Une phrase, 1000 caractères max.", "lang": "fr",
+ "provider": "piper-speech"}
+```
+
+- Réponse : directement l'audio (`audio/wav` pour Piper, `audio/mpeg` pour OpenAI), avec
+  `Cache-Control: no-store`.
+- Rien n'est stocké : ni job, ni asset, ni texte.
+- Sans `provider`, c'est `MEDIA_LIVE_SPEECH_PROVIDER` qui s'applique (`piper-speech` par défaut).
+- Un appel payant inscrit seulement sa réserve dans `livespeechspend` : fournisseur, campagne,
+  nombre de caractères, montant. Cette réserve compte dans le budget global des jobs.
+- Délai borné par `MEDIA_LIVE_SPEECH_TIMEOUT` (8 s par défaut), sans retry : en cas d'échec,
+  503 `provider_unavailable`. La table bascule alors sur la voix du navigateur (VOX-2).
+
+La table demande cette voix avec son identité de service. Il faut donc ajouter le scope
+`media:generate` à sa délégation pour l'audience `rpg-media` (`register-service-client table
+--grants`, côté hub).
+
+Tests : `tests/test_piper_speech.py` couvre :
+- le contrat HTTP de Piper (MockTransport), les erreurs opaques et les bornes ;
+- le registre (Piper, OpenAI désactivé par défaut) et le job par défaut ;
+- le budget OpenAI à 0 € ;
+- la route `/speech/live` et son délai.

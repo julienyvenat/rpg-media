@@ -127,6 +127,8 @@ class FakeSpeechProvider(SpeechProvider):
 class OpenAISpeechProvider(SpeechProvider):
     name="openai-speech"
     VOICES={"alloy","echo","fable","onyx","nova","shimmer"}
+    # Public price per input character (USD): the reservation bound; the paid option stays off by default.
+    PRICES={"tts-1":Decimal("0.000015"),"tts-1-hd":Decimal("0.00003")}
 
     def __init__(self, *, api_key: str, model="tts-1", transport=None, max_bytes=20*1024*1024):
         if not api_key or model not in ("tts-1","tts-1-hd") or max_bytes<1:
@@ -137,6 +139,9 @@ class OpenAISpeechProvider(SpeechProvider):
         super().validate_format(request)
         if request.voice_id not in self.VOICES:
             raise ProviderError("unsupported_voice")
+
+    def cost_upper_bound(self, request):
+        return self.PRICES[self.model]*len(request.text)
 
     async def generate(self, request):
         self.validate_format(request)

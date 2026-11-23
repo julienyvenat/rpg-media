@@ -17,6 +17,8 @@ from rpg_media.mcp.server import create_mcp
 from rpg_media.config import Settings
 from rpg_media.core.auth import IdentityVerifier, read_principal
 from rpg_media.core.jobs import JobError, JobQueue, Limits
+from rpg_media.core.live_speech import LiveSpeech, LiveSpeechRequest
+from rpg_media.core.auth import generate_principal
 from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
 from rpg_media.providers.registry import configured_providers
@@ -134,6 +136,15 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         if any(value.strip().removeprefix("W/") in (etag,"*") for value in candidates):
             return Response(status_code=304, headers=headers)
         return FileResponse(path, media_type=asset.mime, headers=headers)
+
+    live = LiveSpeech(queue)
+    app.state.live_speech = live
+
+    @app.post("/api/v1/speech/live", responses={200: {"content": {"audio/wav": {}, "audio/mpeg": {}}}})
+    async def live_speech(body: LiveSpeechRequest, principal: dict = Depends(generate_principal)):
+        result = await live.synthesize(body, principal)
+        return Response(result.content, media_type=result.mime, headers={"Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff", "X-Speech-Provider": result.provider})
 
     register_routes(app,queue,store)
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
