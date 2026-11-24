@@ -1,0 +1,23 @@
+# Free default voice (VOX-1): run with `docker compose -f compose.yaml -f compose.piper.yaml up -d`
+# on the GTX 1080 PC that hosts rpg-media (VOX-6). Piper is reachable only from rpg-media.
+services:
+  piper:
+    build:
+      context: docker/piper
+      args:
+        PIPER_VOICE: ${MEDIA_PIPER_VOICE:-fr_FR-siwis-medium}
+    image: rpg-media-piper:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+  media:
+    depends_on:
+      - piper
+    environment:
+      MEDIA_PIPER_URL: http://piper:5000
+      MEDIA_PIPER_VOICE: ${MEDIA_PIPER_VOICE:-fr_FR-siwis-medium}

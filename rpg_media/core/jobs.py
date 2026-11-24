@@ -21,7 +21,7 @@ from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRe
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
-from .models import BudgetReservation, CampaignMediaPolicy, Job
+from .models import BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
 from .personal import PersonalModel, PersonalReservation, credential_cipher, personal_view
@@ -120,6 +120,13 @@ Membership = Callable[[dict, str | None], Awaitable[str | None]]
 
 async def unavailable_membership(principal, campaign):
     raise JobError("hub_unavailable")
+
+
+def committed_micros(session):
+    """Global platform spend: job reservations plus live (table) speech; both share MEDIA_BUDGET_EUR."""
+    reservations = session.exec(select(BudgetReservation)).all()
+    live = session.exec(select(func.coalesce(func.sum(LiveSpeechSpend.estimated_eur_micros), 0))).one()
+    return sum(r.actual_eur_micros if r.status=="settled" else r.estimated_eur_micros for r in reservations) + live
 
 
 class JobQueue:
@@ -350,8 +357,19 @@ class JobQueue:
         if generation.image is None:
             from rpg_media.providers.speech import FakeSpeechProvider
             from rpg_media.providers.registry import speech_provider_key
+            from rpg_media.providers.piper_speech import PiperSpeechProvider
+            from rpg_media.providers.speech import OpenAISpeechProvider
+            if generation.provider == 'default':
+                # Piper is the free default once the operator configured it; otherwise the approved OpenRouter list.
+                piper = self.providers.get('piper-speech')
+                generation = generation.model_copy(update={'provider': 'piper-speech' if isinstance(piper, PiperSpeechProvider) else 'openrouter-speech'})
             provider = self.providers.get(generation.provider)
             if isinstance(provider, FakeSpeechProvider) and generation.model is None:
+                return generation
+            # Piper is local and free; OpenAI exists only when the operator enabled the paid option (budget-bound).
+            if (generation.provider, type(provider)) in (('piper-speech', PiperSpeechProvider), ('openai-speech', OpenAISpeechProvider)):
+                if generation.model is not None and generation.model != provider.model:
+                    raise JobError('model_not_approved')
                 return generation
             if generation.provider != 'openrouter-speech':
                 raise JobError('provider_unavailable' if provider is None else 'model_not_approved')
@@ -459,8 +477,7 @@ class JobQueue:
                 count = session.exec(select(func.count()).select_from(Job).where(Job.campaign_ref==generation.campaign_ref, Job.created_at>=since)).one()
                 if count >= self.limits.campaign_per_day:
                     raise JobError("campaign_quota_exceeded")
-            reservations = session.exec(select(BudgetReservation)).all()
-            committed = sum(r.actual_eur_micros if r.status=="settled" else r.estimated_eur_micros for r in reservations)
+            committed = committed_micros(session)
             if committed+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
                 raise JobError("budget_exceeded")
             job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint, request=payload)
@@ -591,7 +608,10 @@ class JobQueue:
                 raise JobError("provider_configuration_changed")
             speech=payload.get("kind")=="speech"
             if not personal and speech:
-                if not isinstance(provider, FakeSpeechProvider):
+                from rpg_media.providers.piper_speech import PiperSpeechProvider
+                from rpg_media.providers.speech import OpenAISpeechProvider
+                direct = (payload["provider"], type(provider)) in (("piper-speech", PiperSpeechProvider), ("openai-speech", OpenAISpeechProvider))
+                if not isinstance(provider, FakeSpeechProvider) and not direct:
                     await self.approved_speech_provider(payload["model"])
             if not personal and not speech and not isinstance(provider, FakeImageProvider):
                 if payload["model"] not in getattr(self.providers, "image_models", ()) or not isinstance(provider, OpenRouterImageProvider):

@@ -33,7 +33,8 @@ class ImageGeneration(Generation):
 class SpeechGeneration(Generation):
     speech: SpeechRequest
     image: None = None
-    provider: str = Field(default="openrouter-speech",min_length=1,max_length=100)
+    # "default": Piper when the operator configured it, otherwise the approved OpenRouter list.
+    provider: str = Field(default="default",min_length=1,max_length=100)
 
 
 def campaign_reference(campaign_id):
