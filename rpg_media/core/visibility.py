@@ -7,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sqlmodel import Session
 
 from rpg_kit.identity import require_scope
+from .observability import LOGGER
 from .jobs import JobError
+from .membership import CampaignNotAllocated
 from .models import Asset, VisibilityReceipt
 
 
@@ -35,7 +37,14 @@ class AssetVisibility:
         result = deepcopy(principal)
         result['campaigns'] = {}
         for campaign, claimed in principal.get('campaigns', {}).items():
-            if await self.current(principal, campaign) == claimed:
+            try:
+                current = await self.current(principal, campaign)
+            except CampaignNotAllocated:
+                # Explicit hub 403: media is not allocated on this campaign. No access through it; never a grant.
+                # One warning per campaign per call (dict keys are unique); campaign id only, no user data or token.
+                LOGGER.warning('campaign_not_allocated', extra={'event': 'campaign_not_allocated', 'campaign': str(campaign)[:128]})
+                continue
+            if current == claimed:
                 result['campaigns'][campaign] = claimed
         return result
 
@@ -46,7 +55,7 @@ class AssetVisibility:
             raise HTTPException(404)
         return asset
 
-    async def change(self, ident, body, principal):
+    async def change(self, ident, body, principal, *, authorize=None):
         try:
             require_scope(principal, 'media:generate')
         except PermissionError:
@@ -65,6 +74,7 @@ class AssetVisibility:
             raise HTTPException(404)
         if claimed != 'gm':
             raise HTTPException(403)
+        if authorize is not None: await authorize()
         request = body.model_dump(mode='json')
         operation = str(body.operation_id)
         # SQLite serialization makes version check, receipt and publication indivisible.

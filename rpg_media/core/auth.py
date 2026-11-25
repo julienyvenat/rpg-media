@@ -51,7 +51,9 @@ def read_principal(principal: dict = Depends(authenticated_principal)) -> dict:
     return principal
 
 
-def generate_principal(principal: dict = Depends(authenticated_principal)) -> dict:
+def generate_principal(request: Request, principal: dict = Depends(authenticated_principal)) -> dict:
+    if principal.get("sub")=="service/table" and request.scope.get("route").path not in {"/api/v1/presentation-assets", "/api/v1/presentation-assets/{ident}/visibility"}:
+        raise HTTPException(403)
     try:
         require_scope(principal, "media:generate")
     except PermissionError:
