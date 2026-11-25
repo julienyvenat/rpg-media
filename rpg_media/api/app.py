@@ -22,7 +22,9 @@ from rpg_media.core.auth import generate_principal
 from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
 from rpg_media.providers.registry import configured_providers
+from .ambiance import register_ambiance
 from .media import asset_view, register_routes
+from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
 from .views import AssetView
 from rpg_media.core.observability import LOGGER, configure_logging
 from rpg_media.core.storage import AssetStore
@@ -110,6 +112,11 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             status=422
         return error(request,status,reason=code)
 
+    @app.exception_handler(AmbianceError)
+    async def ambiance_error(request, exc):
+        return error(request, 404 if exc.code == 'scene_not_found' else 409 if exc.code in ('scene_exists','too_many_scenes') else 422,
+                     reason=exc.code)
+
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         return {"status": "ok", "service": "rpg-media"}
@@ -147,5 +154,6 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             "X-Content-Type-Options": "nosniff", "X-Speech-Provider": result.provider})
 
     register_routes(app,queue,store)
+    register_ambiance(app,queue,sound_presets_from_env(os.environ))
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
     return app

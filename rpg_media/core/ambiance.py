@@ -74,6 +74,7 @@ class Scene:
     visuals: tuple[str, ...] = ()
     sound: str | None = None
     visual: str | None = field(default=None)  # visuel choisi (parmi ``visuals``)
+    opened: bool = False  # tant que faux, la scène n'est visible que du MJ
 
 
 class AmbianceBoard:
@@ -117,6 +118,7 @@ class AmbianceBoard:
     async def open_scene(self, queue, principal, scene_id, *, campaign_ref, provider="fake", lang="fr"):
         """Lance la narration d'ouverture via la file existante ; un échec n'empêche pas la scène."""
         scene = self.scene(scene_id)
+        scene.opened = True
         text = f"{scene.name}. {scene.opening}"
         narration = {"job_id": None, "status": "skipped", "error": None}
         try:
