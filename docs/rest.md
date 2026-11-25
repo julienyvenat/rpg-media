@@ -58,6 +58,33 @@ et quotas : voir [jobs](jobs.md). Réponse d'erreur conforme plateforme,
 request_id corrélé ; codes métier sûrs dans error.details. Quota/budget 429,
 hub/fournisseur indisponible 503, permission 403, entrée invalide 422.
 
+Authentification de media auprès du hub (production) : `MEDIA_HUB_SECRET_FILE`
+pointe vers un fichier privé (mode 600 ou 400, propriétaire = UID du service,
+dossier non lien symbolique sans écriture groupe/autres, mêmes contrôles que
+ci-dessous) contenant **uniquement** le secret du client de service `media`
+enregistré au hub : 32 à 128 caractères ASCII imprimables, un retour à la ligne
+final toléré. Media échange ce secret lui-même (`core/service_token.py`) par
+`POST {MEDIA_HUB_ORIGIN}/api/v1/auth/service-token` avec
+`{"service":"media","secret":...,"audience":"rpg-hub","scopes":["hub:membership"]}`
+(c'est le contrat du hub, voir rpg-hub `docs/service-tokens.md`, et non
+`/oauth/token`, réservé au flux navigateur). Le jeton (<= 300 s) est mis en cache
+jusqu'à 30 s avant expiration, une seule émission à la fois, puis renouvelé ;
+le fichier n'est relu qu'au renouvellement. Après un 401/403 (secret erroné ou
+révoqué), aucune nouvelle requête tant que le fichier de secret n'a pas changé
+(`st_mtime_ns`, inode, taille, relus à chaque tentative ; seule cette signature
+est conservée, jamais le secret) ou que 300 s ne se sont pas écoulées : un
+secret corrigé est pris en compte immédiatement et media ne fait pas bloquer
+le hub (10 échecs/15 min par service+IP, 30/15 min par IP) pour les autres
+services. Après un autre échec (5xx, réseau, réponse invalide), aucune nouvelle
+requête pendant 5 s ; pendant tout repli, chaque appel lève une nouvelle
+`ServiceTokenError` de même `reason`. Sur 429, le `Retry-After`
+du hub est respecté (plafonné à 900 s). Secret absent, vide, trop court/long, ou
+fichier trop permissif : aucune requête, générations refusées (`hub_unavailable`).
+Le secret n'apparaît ni dans les logs ni dans les erreurs. Si `MEDIA_HUB_SECRET_FILE`
+est défini, il l'emporte sur `MEDIA_HUB_TOKEN_FILE` ; sinon le comportement
+ci-dessous (jeton fourni, dev/tests) est inchangé. Le serveur MCP
+(`RPG_TOKEN_FILE`) est un autre usage, non concerné.
+
 Pour générer, `MEDIA_HUB_TOKEN_FILE` pointe vers un fichier régulier privé
 (mode 600 ou 400, propriétaire = UID du processus, dans un dossier non lien
 symbolique appartenant à cet UID ou à root, sans écriture groupe/autres),
@@ -103,3 +130,15 @@ Modèles personnels images/voix : [association OpenRouter](personal-models.md), 
 Publication MJ : `PATCH /api/v1/assets/{uuid}/visibility`, scope `media:generate`,
 version et reçu persistants ; [contrat et preuve hub réelle](visibility.md).
 Les lectures de campagne vérifient le hub et cachent tout asset non révélé aux joueurs, même au créateur.
+
+Diagnostic `campaign_not_allocated` : quand le hub répond 403 explicite au contrôle
+d'appartenance d'une campagne (client `media` non alloué à cette campagne), media
+n'accorde rien via elle, ignore cette campagne et journalise un avertissement
+JSON `{"event":"campaign_not_allocated","level":"WARNING","campaign":"<id>"}`
+(un par campagne et par lecture ; ni jeton, ni sujet, ni secret). Symptôme côté
+utilisateur : 404 sur les assets de cette campagne et listes vides, sans autre
+erreur. À vérifier, dans l'ordre : le client de service `media` est-il alloué à
+la campagne au hub (ou enregistré avec `--all-campaigns`) ; le jeton machine
+porte-t-il bien le scope `hub:membership` (audience `rpg-hub`) ; le client
+n'est-il pas désactivé. Les autres échecs hub (5xx, réseau, réponse invalide)
+restent des 503 `hub_unavailable`, jamais cet événement.

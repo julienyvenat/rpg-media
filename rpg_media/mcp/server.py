@@ -77,6 +77,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             raise HTTPException(401) from None
         try:
             require_scope(value,scope)
+            if value.get("sub")=="service/table" and scope=="media:generate": raise HTTPException(403)
         except PermissionError:
             raise HTTPException(403) from None
         return value
