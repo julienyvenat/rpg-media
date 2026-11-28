@@ -163,7 +163,7 @@ def test_styles_localized_paginated_without_prompt_template(rest):
     response=client.get('/api/v1/styles?lang=fr&type=battlemap&limit=1',headers=headers(key))
     assert response.status_code==200
     body=response.json()
-    assert body['total']==3 and len(body['items'])==1
+    assert body['total']==4 and len(body['items'])==1
     assert body['items'][0]['formats']=={'battlemap':[1024,1024]}
     assert body['items'][0]['display_name']==body['items'][0]['name']['fr']
     assert 'prompt_template' not in response.text
