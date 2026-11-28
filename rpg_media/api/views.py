@@ -10,7 +10,7 @@ class LocalizedText(BaseModel):
 
 class AssetView(BaseModel):
     id: str
-    type: Literal['portrait','scene','battlemap','cover','voice','music']
+    type: Literal['portrait','scene','battlemap','cover','map','voice','music']
     mime: str
     size_bytes: int
     content_sha256: str

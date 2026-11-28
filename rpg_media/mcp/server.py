@@ -161,7 +161,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
 
     @server.tool(description='Choisir un style et un format d’image avant génération, par univers/type, FR/EN. Catalogue identique à REST ; noms, versions et dimensions, sans template secret. Le style ne garantit ni disponibilité ni coût.')
     async def list_styles(ctx:Context,universe_ref:Annotated[str|None,Field(max_length=300)]=None,
-                          type:Literal['portrait','scene','battlemap','cover']|None=None,lang:Literal['en','fr']='en',
+                          type:Literal['portrait','scene','battlemap','cover','map']|None=None,lang:Literal['en','fr']='en',
                           limit:Annotated[int,Field(ge=1,le=200)]=50,offset:Annotated[int,Field(ge=0)]=0) -> CallToolResult:
         async def operation():
             principal(ctx,'media:read')
