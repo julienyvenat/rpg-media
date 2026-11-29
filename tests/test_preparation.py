@@ -66,7 +66,7 @@ def test_cave_ambiance_comes_from_a_bank_with_source_and_license(queue):
     asset = queue.store.get(done.asset_ids[0].removeprefix("asset/"), preparer("service/codex", ["media:read", "media:prepare"]))
     assert asset.type == "music" and asset.campaign_ref is None and asset.universe_ref == UNIVERSE
     assert asset.provider == "fake-sound-bank" and asset.cost_amount == 0
-    assert asset.provenance == {"source_ref": "https://sounds.invalid/cave", "license": "CC0-1.0",
+    assert asset.provenance == {"source_ref": "https://sounds.invalid/cave", "source": "Fake sound bank", "license": "CC0-1.0",
                                 "attribution": {"en": "Cave drips (fixture)", "fr": "Cave drips (fixture)"}}
     assert asset.generation_parameters["bank"] == {"name": "fake-sound-bank", "source": "Fake sound bank", "id": "cave",
                                                    "title": "Cave drips", "url": "https://sounds.invalid/cave"}
@@ -253,7 +253,8 @@ def test_rest_sound_job_then_codex_reads_the_file(rest):
     ident = job["asset_ids"][0].removeprefix("asset/")
     codex = service(key, "service/codex", ["media:read", "media:prepare"])
     view = client.get(f"/api/v1/assets/{ident}", headers=codex).json()
-    assert view["provenance"]["license"] == "CC0-1.0" and view["type"] == "music"
+    assert view["provenance"]["license"] == "CC0-1.0" and view["provenance"]["source"] == "Fake sound bank"
+    assert view["type"] == "music"
     assert client.get(f"/api/v1/assets/{ident}/file", headers=codex).content.startswith(b"RIFF")
     gm = headers(key, sub="user/gm", role="gm")
     assert client.get(f"/api/v1/assets/{ident}", headers=gm).status_code == 404

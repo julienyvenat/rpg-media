@@ -26,7 +26,7 @@ jamais à un humain : un jeton humain qui le porterait génère comme avant, en 
 
 `POST /api/v1/sounds` (et l'outil MCP `generate_sound`) : `{"sound": {"query": "cave dripping", "lang": "fr"},
 "universe_ref": "codex:universe/…"}`. Job asynchrone comme une image ; le son trouvé devient un asset `music` dont la
-**provenance** garde `source_ref` (page du son), `license` et `attribution` (FR/EN), et `generation_parameters.bank`
+**provenance** garde `source_ref` (page du son), `source` (nom de la banque), `license` et `attribution` (FR/EN), et `generation_parameters.bank`
 le nom de la banque, l'identifiant et le titre du son. Même requête : même job, même son.
 
 | Fournisseur | Configuration | Recherche |

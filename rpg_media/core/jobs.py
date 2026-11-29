@@ -779,7 +779,7 @@ class JobQueue:
                     "bank":{"name":result.provider,"source":result.source,"id":result.bank_id,"title":result.title,"url":result.url}}
         if payload.get("preparation"):
             parameters["preparation"]=True
-        provenance={"source_ref":result.url or f"{result.provider}:{result.bank_id}","license":result.license,
+        provenance={"source_ref":result.url or f"{result.provider}:{result.bank_id}","source":result.source,"license":result.license,
                     "attribution":{"en":result.attribution,"fr":result.attribution}}
         entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
             owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],prompt=request.query,
