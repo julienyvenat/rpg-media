@@ -29,7 +29,8 @@ injectent uniquement une simulation de ce contrôle.
 
 Le plafond global, cumulatif pour cette base, vaut **0 EUR** par défaut.
 `Limits.from_env` lit `MEDIA_BUDGET_EUR`, `MEDIA_USER_DAILY_QUOTA` (100),
-`MEDIA_CAMPAIGN_DAILY_QUOTA` (500) et `MEDIA_USD_TO_EUR` (absent par défaut).
+`MEDIA_CAMPAIGN_DAILY_QUOTA` (500), `MEDIA_PREPARE_DAILY_QUOTA` (2000, compte de service préparateur,
+voir [préparation](preparation.md)) et `MEDIA_USD_TO_EUR` (absent par défaut).
 Les montants sont comptés en micro-euros entiers, arrondis vers le haut.
 Une estimation seule ne suffit pas : `cost_upper_bound` doit garantir une
 borne avant facturation. Fake garantit zéro ; OpenRouter impose à chaque

@@ -23,6 +23,9 @@ EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/
 def may_read(asset: Asset, principal: dict) -> bool:
     role = principal["campaigns"].get(asset.campaign_ref)
     if principal["token_use"] == "service":
+        if asset.campaign_ref is None:
+            # Studio preparation assets: only the preparation services (media:prepare), never a campaign service.
+            return "media:prepare" in (principal.get("scope") or []) and asset.generation_parameters.get("preparation") is True
         return role == "gm"
     owner = asset.owner_sub == principal["sub"] and asset.campaign_ref is None
     return (owner or role == "gm"

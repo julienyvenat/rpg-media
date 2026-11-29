@@ -24,6 +24,8 @@ La publication ou révocation MJ utilise `PATCH /api/v1/assets/{uuid}/visibility
 et MCP `set_asset_visibility` : [contrat, migration et preuves](docs/visibility.md).
 Le service characters vérifie la propriété de ses portraits via le
 [contrat serveur dédié](docs/character-portrait-ownership.md).
+La préparation du scénario (Studio, hors campagne : scope de service `media:prepare`) et les banques de sons
+(catalogue de l'opérateur, Freesound, avec licence et attribution) : [préparation](docs/preparation.md).
 
 ## Installation
 

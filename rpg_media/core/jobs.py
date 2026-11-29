@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from typing import Awaitable, Callable
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRe
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
+from rpg_media.providers.sound_banks import SoundBank, SoundRequest
 from .models import BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
@@ -38,6 +40,7 @@ class Generation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     image: ImageRequest | None = None
     speech: SpeechRequest | None = None
+    sound: SoundRequest | None = None
     provider: str = Field(min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
@@ -48,9 +51,9 @@ class Generation(BaseModel):
 
     @model_validator(mode="after")
     def bounded_provenance(self):
-        if (self.image is None)==(self.speech is None):
+        if [self.image, self.speech, self.sound].count(None) != 2:
             raise ValueError("Exactly one generation kind required")
-        if self.speech is not None and self.style_id is not None:
+        if self.image is None and self.style_id is not None:
             raise ValueError("Image style cannot apply to speech")
         encoded = json.dumps(self.provenance, allow_nan=False)
         if len(encoded.encode()) > 16384:
@@ -83,6 +86,8 @@ class Limits:
     global_eur: Decimal = Decimal("0")
     user_per_day: int = 100
     campaign_per_day: int = 500
+    # Studio preparation (CDC Préparation du scénario): a whole universe, scene by scene, outside any campaign.
+    prepare_per_day: int = 2000
     # Explicit deployment configuration; never guessed from online exchange rates.
     usd_to_eur: Decimal | None = None
 
@@ -92,11 +97,12 @@ class Limits:
         return cls(Decimal(os.environ.get("MEDIA_BUDGET_EUR", "0")),
                    int(os.environ.get("MEDIA_USER_DAILY_QUOTA", "100")),
                    int(os.environ.get("MEDIA_CAMPAIGN_DAILY_QUOTA", "500")),
+                   int(os.environ.get("MEDIA_PREPARE_DAILY_QUOTA", "2000")),
                    Decimal(rate) if rate else None)
 
     def __post_init__(self):
         if (not self.global_eur.is_finite() or self.global_eur < 0 or self.global_eur > Decimal("1000000000")
-                or self.user_per_day < 1 or self.campaign_per_day < 1
+                or self.user_per_day < 1 or self.campaign_per_day < 1 or self.prepare_per_day < 1
                 or (self.usd_to_eur is not None and (not self.usd_to_eur.is_finite() or self.usd_to_eur <= 0))):
             raise ValueError("Invalid budget limits")
 
@@ -116,6 +122,16 @@ class Limits:
 
 # Return the current campaign role, or 'active' for an unscoped human account.
 Membership = Callable[[dict, str | None], Awaitable[str | None]]
+
+UNIVERSE_REF = re.compile(r"codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*")
+
+
+def preparing(principal, campaign) -> bool:
+    """Studio preparation authority (CDC Préparation du scénario, lot 2): a *service* token carrying ``media:prepare``,
+    outside any campaign. The hub issues this scope only to service accounts (rpg-gm-agents, rpg-codex), never to a
+    human; the produced assets belong to a universe and stay unreadable by players and campaign services."""
+    return (principal.get("token_use") == "service" and not campaign
+            and "media:prepare" in (principal.get("scope") or []))
 
 
 async def unavailable_membership(principal, campaign):
@@ -260,7 +276,9 @@ class JobQueue:
         if submitting and "media:generate" not in principal.get("scope", []):
             raise JobError("forbidden")
         expected = principal.get("campaigns", {}).get(campaign) if campaign else "active"
-        if (campaign and expected not in ("gm", "player")) or (principal.get("token_use") == "service" and (not campaign or expected != "gm")):
+        prepare = preparing(principal, campaign)
+        if (campaign and expected not in ("gm", "player")) or (principal.get("token_use") == "service" and not prepare
+                                                               and (not campaign or expected != "gm")):
             raise JobError("forbidden")
         try:
             current = await self.membership(principal, campaign)
@@ -270,7 +288,7 @@ class JobQueue:
             raise JobError("hub_unavailable") from None
         if current != expected:
             raise JobError("forbidden")
-        return current
+        return "prepare" if prepare else current
 
     def image_policy(self, campaign):
         with Session(self.store.engine) as session:
@@ -354,6 +372,15 @@ class JobQueue:
     async def resolve_generation(self, generation):
         if generation.personal_model_id:
             return generation
+        if generation.sound is not None:
+            if generation.provider == "default":
+                generation = generation.model_copy(update={"provider": "sound-banks"})
+            provider = self.providers.get(generation.provider)
+            if not isinstance(provider, SoundBank):
+                raise JobError("provider_unavailable" if provider is None else "unsupported_operation")
+            if generation.model is not None and generation.model != provider.model:
+                raise JobError("model_not_approved")
+            return generation
         if generation.image is None:
             from rpg_media.providers.speech import FakeSpeechProvider
             from rpg_media.providers.registry import speech_provider_key
@@ -403,6 +430,13 @@ class JobQueue:
             requests=[image]
             content={"image":image.model_dump(mode="json"),"input_prompt":generation.image.prompt}
             kind="image"
+        elif generation.sound is not None:
+            if not isinstance(provider,SoundBank):
+                raise JobError("unsupported_operation")
+            requests=[generation.sound]
+            content={"sound":generation.sound.model_dump(mode="json")}
+            style=None
+            kind="sound"
         else:
             if not isinstance(provider,SpeechProvider):
                 raise JobError("unsupported_operation")
@@ -429,7 +463,10 @@ class JobQueue:
         return provider, requests, payload, fingerprint
 
     async def submit(self, generation: Generation, principal: dict, *, delegator: dict | None = None) -> Job:
-        await self.authorize(principal, generation.campaign_ref, submitting=True)
+        prepare = await self.authorize(principal, generation.campaign_ref, submitting=True) == "prepare"
+        if prepare and (generation.personal_model_id or delegator is not None
+                        or not UNIVERSE_REF.fullmatch(generation.universe_ref or "")):
+            raise JobError("universe_required" if not generation.personal_model_id and delegator is None else "forbidden")
         generation = await self.resolve_generation(generation)
         personal = None
         if generation.personal_model_id:
@@ -442,6 +479,10 @@ class JobQueue:
         provider, requests, payload, fingerprint = self.prepared(generation, principal, provider)
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
+        if prepare:
+            # Kept so that the worker re-checks the same authority (and current hub activity) before the call.
+            identity["scope"] = ["media:prepare"]
+            payload["preparation"] = True
         payload["identity"] = identity
         if delegator is not None:
             # A delegated request must never deduplicate against an owner's direct job.
@@ -471,7 +512,7 @@ class JobQueue:
                     raise JobError('personal_budget_exceeded')
             since = datetime.now(timezone.utc)-timedelta(days=1)
             user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==principal["sub"], Job.created_at>=since)).one()
-            if user_count >= self.limits.user_per_day:
+            if user_count >= (self.limits.prepare_per_day if prepare else self.limits.user_per_day):
                 raise JobError("user_quota_exceeded")
             if generation.campaign_ref:
                 count = session.exec(select(func.count()).select_from(Job).where(Job.campaign_ref==generation.campaign_ref, Job.created_at>=since)).one()
@@ -519,7 +560,8 @@ class JobQueue:
             return None
         role = principal.get("campaigns", {}).get(job.campaign_ref)
         owner = principal["token_use"] != "service" and principal["sub"]==job.owner_sub and (not job.campaign_ref or role in ("player","gm"))
-        return job if owner or role=="gm" else None
+        prepare = preparing(principal, job.campaign_ref) and principal["sub"] == job.owner_sub
+        return job if owner or prepare or role=="gm" else None
 
     async def wait(self, ident, principal, seconds=0):
         if type(seconds) is not int or not 0 <= seconds <= 30:
@@ -606,6 +648,11 @@ class JobQueue:
                     provider=copy(provider)
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
+            if payload.get("kind")=="sound":
+                sent=True
+                assets=await self.sound_assets(job,payload,provider)
+                await asyncio.to_thread(self.finish,job.id,assets=assets,actual=0)
+                return True
             speech=payload.get("kind")=="speech"
             if not personal and speech:
                 from rpg_media.providers.piper_speech import PiperSpeechProvider
@@ -687,6 +734,8 @@ class JobQueue:
                             "request":request.model_dump(mode="json")}
                 if personal:
                     parameters["payer"] = "personal"
+                if payload.get("preparation"):
+                    parameters["preparation"] = True
                 if speech:
                     parameters.update(index=index,segment_count=len(requests),duration_seconds=validate_audio(result.content,result.mime))
                 entries.append((result.content,dict(
@@ -719,6 +768,24 @@ class JobQueue:
         except Exception:
             await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual,personal_actual=personal_actual)
         return True
+
+    async def sound_assets(self, job, payload, provider):
+        """Bank sound (PS-4): the bank's source, license and attribution become the asset provenance; never generated."""
+        request=SoundRequest.model_validate(payload["sound"])
+        result=await provider.find(request)
+        duration=validate_audio(result.content,result.mime)
+        parameters={"provider_config_version":provider.config_version,"request":request.model_dump(mode="json"),
+                    "duration_seconds":duration,
+                    "bank":{"name":result.provider,"source":result.source,"id":result.bank_id,"title":result.title,"url":result.url}}
+        if payload.get("preparation"):
+            parameters["preparation"]=True
+        provenance={"source_ref":result.url or f"{result.provider}:{result.bank_id}","license":result.license,
+                    "attribution":{"en":result.attribution,"fr":result.attribution}}
+        entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
+            owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],prompt=request.query,
+            provider=result.provider,model=result.model,lang=request.lang,title={"en":result.title,"fr":result.title},
+            cost_amount=Decimal("0"),cost_currency="EUR",provenance=provenance,generation_parameters=parameters))
+        return await asyncio.to_thread(self.store.create_many,[entry])
 
     def recover(self):
         with Session(self.store.engine) as session:

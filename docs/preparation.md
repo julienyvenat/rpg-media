@@ -1,0 +1,62 @@
+# Préparation du scénario : médias de l'univers et banques de sons (lot 2)
+
+CDC « Préparation du scénario en amont » v1.0, lot 2 (PS-2, PS-4, PS-5, PS-8). Avant la partie, l'agent de préparation de
+rpg-gm-agents fait enregistrer la narration (Piper), les répliques des PNJ, l'image de chaque scène et cherche son
+ambiance dans une banque de sons ; le Studio du codex fait écouter, regarder et remplacer ces médias. Code :
+`core/jobs.py` (autorité de préparation), `providers/sound_banks.py`, `api/imports.py` (remplacement par le créateur).
+Tests : `tests/test_preparation.py`.
+
+## Autorité de préparation : scope `media:prepare`
+
+La préparation a lieu dans le Studio, hors de toute campagne. Un jeton **service** portant `media:prepare` peut donc
+générer sans `campaign_ref`, à condition de donner l'univers (`universe_ref: codex:universe/<slug>`, sinon
+`universe_required`). Le compte doit être actif au hub, vérifié à la soumission puis par le worker avant l'appel.
+Le hub n'accorde ce scope qu'à des comptes de service (rpg-gm-agents pour générer, rpg-codex pour lire et remplacer),
+jamais à un humain : un jeton humain qui le porterait génère comme avant, en asset personnel ordinaire.
+
+- Les assets produits sont **sans campagne** et marqués `preparation` : seuls les services `media:prepare` les lisent
+  (métadonnées et fichier). Un MJ, un joueur, la table ou un autre service de campagne reçoivent 404 : rien de préparé
+  n'atteint un joueur avant sa diffusion (lot 4).
+- Un job de préparation n'est lu que par le service qui l'a soumis.
+- Quota propre : `MEDIA_PREPARE_DAILY_QUOTA` (2000 jobs par 24 h par compte), au lieu du quota utilisateur, car un univers
+  se prépare scène par scène. Un cache hit (même texte, même prompt, même requête) ne compte pas. Le budget global
+  (`MEDIA_BUDGET_EUR`, 0 par défaut) s'applique inchangé : fournisseurs gratuits seulement par défaut.
+
+## Banques de sons (PS-4)
+
+`POST /api/v1/sounds` (et l'outil MCP `generate_sound`) : `{"sound": {"query": "cave dripping", "lang": "fr"},
+"universe_ref": "codex:universe/…"}`. Job asynchrone comme une image ; le son trouvé devient un asset `music` dont la
+**provenance** garde `source_ref` (page du son), `license` et `attribution` (FR/EN), et `generation_parameters.bank`
+le nom de la banque, l'identifiant et le titre du son. Même requête : même job, même son.
+
+| Fournisseur | Configuration | Recherche |
+|---|---|---|
+| `default` → `sound-banks` | au moins une banque ci-dessous | chaque banque dans l'ordre, la première qui trouve |
+| `catalog` | `MEDIA_SOUND_CATALOG_DIR` (monté en lecture seule sur `/run/sounds`) | meilleur recouvrement des mots-clés, sans accents |
+| `freesound` | `FREESOUND_API_KEY` (secret de déploiement) | API v2, recherche texte, aperçu MP3 haute qualité |
+| `fake-sound-bank` | toujours, sélection explicite | fixture CC0 (grotte, taverne, orage, forêt) pour les tests |
+
+Le **catalogue** sert aux sons téléchargés à la main, par exemple depuis BigSoundBank (pas d'API) : `catalog.json` est
+une liste `{file, tags, title, source, license, attribution, url}` ; `file` est un `.mp3` ou `.wav` du même dossier
+(aucun sous-dossier, aucun lien). Un catalogue invalide empêche le démarrage. Freesound reçoit la clé dans l'en-tête
+`Authorization`, jamais dans l'URL ; l'aperçu n'est téléchargé qu'en HTTPS depuis `cdn.freesound.org` ou `freesound.org`.
+
+**Jamais de génération** : la musique générée est hors périmètre v1. Sans résultat, le job échoue en `sound_not_found`
+(une banque indisponible remonte plutôt son propre code) ; la scène reste jouable sans ambiance.
+
+Licences : usage privé entre amis pour l'instant (CDC) ; la licence de chaque son est conservée pour le jour où l'usage
+s'élargit.
+
+## Images et voix préparées
+
+`POST /api/v1/images` et `/api/v1/speech` acceptent la même autorité, sans campagne : narration avec `provider: default`
+(Piper quand l'opérateur l'a configuré), répliques des PNJ avec la voix choisie par l'agent. Les voix Qwen3-TTS des PNJ
+viendront du fournisseur local (CDC Identité des PNJ, lot 1) ; d'ici là, Piper sert de repli.
+
+## Remplacement par le créateur (PS-5)
+
+`POST /api/v1/preparation-assets?universe_ref=…&kind=scene|music|voice&title=…&operation_id=<uuid>` : le Studio du codex
+envoie le fichier choisi par le créateur (PNG/JPEG pour `scene`, WAV/MP3 sinon, 8 Mio au plus, normalisé comme les
+imports de la table). L'asset appartient au service appelant, sans campagne, marqué `preparation`, licence
+`User-provided`. Même `operation_id` et même contenu : même asset ; contenu différent : 409. Au plus 500 fichiers et
+1 Gio par univers.

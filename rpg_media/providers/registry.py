@@ -4,6 +4,7 @@ from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider,
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
 from .openrouter_speech import OpenRouterSpeechProvider
+from .sound_banks import CatalogSoundBank, FakeSoundBank, FreesoundBank, SoundBanks
 
 
 class ProviderRegistry(dict):
@@ -40,7 +41,8 @@ def configured_providers():
     live = os.environ.get("MEDIA_LIVE_SPEECH_PROVIDER", "piper-speech")
     if live not in ("piper-speech", "openai-speech", "fake-speech"):
         raise ValueError("Invalid live speech provider")
-    providers=ProviderRegistry({"fake-image":FakeImageProvider(),"fake-speech":FakeSpeechProvider()},
+    providers=ProviderRegistry({"fake-image":FakeImageProvider(),"fake-speech":FakeSpeechProvider(),
+                               "fake-sound-bank":FakeSoundBank()},
                               image_models=models,default_image_model=default, speech_models=speech_models,default_speech_model=speech_default,
                               live_speech_provider=live)
     piper = os.environ.get("MEDIA_PIPER_URL")
@@ -61,6 +63,16 @@ def configured_providers():
             providers[image_provider_key(model)]=OpenRouterImageProvider(api_key=key,model=model)
         for model in speech_models:
             providers[speech_provider_key(model)] = OpenRouterSpeechProvider(api_key=key,model=model)
+    # Sound banks (PS-4): the operator's catalog first (local), then Freesound; `default` picks them in this order.
+    banks = []
+    catalog = os.environ.get("MEDIA_SOUND_CATALOG_DIR")
+    if catalog:
+        banks.append(CatalogSoundBank(catalog))
+    freesound = os.environ.get("FREESOUND_API_KEY")
+    if freesound:
+        banks.append(FreesoundBank(api_key=freesound))
+    if banks:
+        providers["sound-banks"] = SoundBanks(banks)
     # Retained adapters for compatibility; image policy refuses paid selection.
     for name,provider,key_env,model_env in (
         ('openai-image',OpenAIImageProvider,'OPENAI_API_KEY','MEDIA_OPENAI_IMAGE_MODEL'),
