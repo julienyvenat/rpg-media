@@ -21,6 +21,7 @@ from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
+from rpg_media.providers.sound_banks import SoundRequest
 from .views import AssetPage, JobView, StylePage
 
 
@@ -34,6 +35,14 @@ class SpeechGeneration(Generation):
     speech: SpeechRequest
     image: None = None
     # "default": Piper when the operator configured it, otherwise the approved OpenRouter list.
+    provider: str = Field(default="default",min_length=1,max_length=100)
+
+
+class SoundGeneration(Generation):
+    sound: SoundRequest
+    image: None = None
+    speech: None = None
+    # "default": the configured sound banks (operator catalog, then Freesound).
     provider: str = Field(default="default",min_length=1,max_length=100)
 
 
@@ -222,6 +231,13 @@ def register_routes(app, queue, store):
 
     @app.post('/api/v1/speech',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def speech(body:SpeechGeneration,response:Response,principal=Depends(generate_principal)):
+        job=await queue.submit(body,principal)
+        response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
+        response.headers['Cache-Control']='no-store'
+        return job_view(job,queue)
+
+    @app.post('/api/v1/sounds',status_code=202,response_model=JobView,response_model_exclude_unset=True)
+    async def sound(body:SoundGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'

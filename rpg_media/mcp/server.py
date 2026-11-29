@@ -14,14 +14,14 @@ from pydantic import Field, ValidationError
 from rpg_kit.identity import require_scope
 from rpg_kit.secrets import read_token_file
 
-from rpg_media.api.media import ImageGeneration, SpeechGeneration, asset_view, job_view, styles_view
+from rpg_media.api.media import ImageGeneration, SoundGeneration, SpeechGeneration, asset_view, job_view, styles_view
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.observability import LOGGER
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -128,6 +128,13 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             job=await queue.submit(body,principal(ctx,'media:generate'))
             return job_view(job,queue)
         return await invoke(ctx,'generate_speech',operation)
+
+    @server.tool(description='Ambiance ou musique de scène cherchée dans les banques de sons (catalogue de l’opérateur, puis Freesound), body identique au POST REST sounds ; jamais générée. L’asset garde source, licence et attribution. Sans résultat : job en échec sound_not_found. fake-sound-bank est une fixture.')
+    async def generate_sound(body:SoundGeneration,ctx:Context) -> CallToolResult:
+        async def operation():
+            job=await queue.submit(body,principal(ctx,'media:generate'))
+            return job_view(job,queue)
+        return await invoke(ctx,'generate_sound',operation)
 
     @server.tool(description='Lire un job par UUID, attendre au plus 30 secondes. Propriétaire ou MJ seulement ; audio complet en segments ordonnés, jamais publication partielle.')
     async def get_job(ident:UUID,ctx:Context,wait_seconds:Annotated[int,Field(ge=0,le=30)]=0) -> CallToolResult:

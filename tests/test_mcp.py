@@ -105,7 +105,7 @@ def test_stdio_real_protocol_and_safe_unique_invocation_logs(tmp_path):
                 async with ClientSession(reader,writer) as session:
                     await session.initialize()
                     tools=await session.list_tools()
-                    assert {t.name for t in tools.tools}=={'set_asset_visibility','service_info','generate_image','generate_speech','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+                    assert {t.name for t in tools.tools}=={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
                     assert not (await session.call_tool('service_info',{})).is_error
                     failed=await session.call_tool('list_styles',{})
                     assert failed.is_error and failed.structured_content['error']['code']=='unauthorized'

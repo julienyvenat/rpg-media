@@ -24,6 +24,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Banque de sons de l'opérateur (catalog.json + fichiers), lecture seule ; vide par défaut.
+      - type: bind
+        source: ${MEDIA_SOUND_CATALOG_HOST_DIR:-./.local/sounds}
+        target: /run/sounds
+        read_only: true
     environment:
       MEDIA_DATA_DIR: /var/media
       MEDIA_DATABASE_URL: sqlite:////var/media/media.sqlite
@@ -37,6 +42,9 @@ services:
       MEDIA_USD_TO_EUR: ${MEDIA_USD_TO_EUR:-}
       MEDIA_USER_DAILY_QUOTA: ${MEDIA_USER_DAILY_QUOTA:-100}
       MEDIA_CAMPAIGN_DAILY_QUOTA: ${MEDIA_CAMPAIGN_DAILY_QUOTA:-500}
+      MEDIA_PREPARE_DAILY_QUOTA: ${MEDIA_PREPARE_DAILY_QUOTA:-2000}
+      MEDIA_SOUND_CATALOG_DIR: ${MEDIA_SOUND_CATALOG_DIR:-}
+      FREESOUND_API_KEY: ${FREESOUND_API_KEY:-}
       MEDIA_MAX_ASSET_BYTES: ${MEDIA_MAX_ASSET_BYTES:-20971520}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}

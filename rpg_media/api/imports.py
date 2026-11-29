@@ -17,7 +17,8 @@ from mutagen.mp3 import MP3
 from sqlmodel import Session,select
 from sqlalchemy import func
 from starlette.concurrency import run_in_threadpool
-from rpg_media.core.auth import generate_principal
+from rpg_media.core.auth import authenticated_principal, generate_principal
+from rpg_media.core.jobs import JobError, preparing
 from rpg_media.core.models import Asset
 
 MAX_BYTES=8*1024*1024
@@ -95,6 +96,51 @@ def attach_imports(app,queue,store):
                 title={'en':title if lang=='en' else None,'fr':title if lang=='fr' else None},provider='upload',
                 cost_amount=Decimal('0'),lang=lang,provenance={'license':'User-provided','attribution':credit or title},
                 generation_parameters={'duration_seconds':duration,'imported':True})
+            return {'asset_ref':'media:'+asset.id,'label':title,'type':kind,'mime':mime}
+
+    @app.post('/api/v1/preparation-assets',status_code=201)
+    async def preparation_upload(request:Request,operation_id:UUID,
+        universe_ref:str=Query(pattern=r'^codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$',max_length=128),
+        kind:Literal['scene','music','voice']='scene',title:str=Query(min_length=1,max_length=200),
+        credit:str=Query(default='',max_length=1000),lang:Literal['fr','en']='fr',principal=Depends(authenticated_principal)):
+        """Creator's replacement of a prepared element (CDC Préparation, PS-5), sent by the codex Studio: a
+        universe-level preparation asset owned by the calling service, never readable by a campaign or a player."""
+        if not preparing(principal,None):raise HTTPException(403)
+        async def authorize():
+            if principal.get('exp',0)<=time():raise HTTPException(401)
+            try:
+                if await queue.authorize(principal,None)!='prepare':raise HTTPException(403)
+            except JobError as exc:
+                raise HTTPException(503 if exc.code=='hub_unavailable' else 403) from None
+        await authorize()
+        if slots.locked():raise HTTPException(429)
+        async with slots:
+            mime=request.headers.get('content-type','').split(';')[0].lower()
+            if mime not in (('image/png','image/jpeg') if kind=='scene' else ('audio/wav','audio/mpeg')):raise HTTPException(422)
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>min(MAX_BYTES,store.settings.max_asset_bytes):raise HTTPException(413)
+            original_hash=hashlib.sha256(raw).hexdigest()
+            try: content,duration=await run_in_threadpool(normalized,bytes(raw),mime)
+            except Exception:raise HTTPException(422) from None
+            await authorize()
+            owner=principal['sub']
+            ident='asset/'+str(uuid5(NAMESPACE_URL,'preparation/'+owner+'/'+str(operation_id)))
+            fingerprint=hashlib.sha256(json.dumps(['preparation',original_hash,mime,owner,universe_ref,kind,title,credit,lang],ensure_ascii=False).encode()).hexdigest()
+            with Session(store.engine) as db:
+                old=db.get(Asset,ident)
+                if old:
+                    if old.request_fingerprint!=fingerprint:raise HTTPException(409)
+                    return {'asset_ref':'media:'+old.id,'label':old.title.get(lang) or title,'type':old.type,'mime':old.mime}
+                count,size=db.exec(select(func.count(),func.coalesce(func.sum(Asset.size_bytes),0)).where(
+                    Asset.universe_ref==universe_ref,Asset.campaign_ref==None,Asset.provider=='upload')).one()
+                if count>=500 or size+len(content)>1024*1024*1024:raise HTTPException(429)
+            asset=store.create(content,id=ident,type=kind,mime=mime,request_fingerprint=fingerprint,
+                universe_ref=universe_ref,campaign_ref=None,owner_sub=owner,
+                title={'en':title if lang=='en' else None,'fr':title if lang=='fr' else None},provider='upload',
+                cost_amount=Decimal('0'),lang=lang,provenance={'license':'User-provided','attribution':{'en':credit or title,'fr':credit or title}},
+                generation_parameters={'duration_seconds':duration,'imported':True,'preparation':True})
             return {'asset_ref':'media:'+asset.id,'label':title,'type':kind,'mime':mime}
 
     from rpg_media.core.visibility import VisibilityChange
