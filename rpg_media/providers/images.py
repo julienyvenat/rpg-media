@@ -34,7 +34,8 @@ class Grid(BaseModel):
 
 class ImageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    type: Literal["portrait", "scene", "battlemap", "cover"]
+    # "map" : carte d'un univers (codex, CDC « Créer un univers par chat », lot 6), vue de dessus sans grille.
+    type: Literal["portrait", "scene", "battlemap", "cover", "map"]
     prompt: str = Field(min_length=1, max_length=10000)
     width: int = Field(ge=16, le=2048)
     height: int = Field(ge=16, le=2048)

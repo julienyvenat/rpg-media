@@ -51,6 +51,16 @@ bilingues sont conservés. Les lectures privées utilisent les claims JWT.
 univers/type image, noms localisés et dimensions. Les overrides d'univers
 remplacent les presets portant le même ID. Aucun template de prompt exposé.
 
+Cartes d'univers déléguées (CDC « Créer un univers par chat », lot 6) : seul
+`service/codex` (jeton de service `media:generate` / `media:read`) appelle
+`POST /api/v1/universe-maps/jobs` (`owner_sub`, `universe_ref` `codex:universe/…`,
+`image`, style `style/world-map` par défaut ; 202), puis
+`POST /api/v1/universe-maps/jobs/{id}/status` et
+`POST /api/v1/universe-maps/jobs/{id}/assets/{asset}/file` avec le même
+`owner_sub` et `universe_ref`. Le job et l'image appartiennent au membre, hors
+campagne ; hub vérifié en direct, quotas, budget et modèle approuvé comme pour
+toute génération. Une demande identique retrouve le même job.
+
 ## Exécution et configuration
 
 Le lifespan démarre un worker exclusif et le ferme proprement. Budget global

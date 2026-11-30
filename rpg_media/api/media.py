@@ -17,6 +17,8 @@ from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitP
     CharacterRevealedPortraitBatch, CharacterRevealedPortraitBatchProof,
     character_portrait_job, character_portrait_owner, submit_character_portrait, verify_character_portrait,
     verify_character_revealed_portrait, character_revealed_portraits_status)
+from rpg_media.core.universe_maps import (UniverseMapCheck, UniverseMapGeneration, submit_universe_map,
+    universe_map_asset, universe_map_job)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -190,6 +192,32 @@ def register_routes(app, queue, store):
         return FileResponse(path, media_type=asset.mime, headers={
             'Cache-Control':'no-store', 'Vary':'Authorization', 'X-Content-Type-Options':'nosniff'})
 
+    @app.post('/api/v1/universe-maps/jobs', status_code=202, response_model=JobView, response_model_exclude_unset=True)
+    async def universe_map_generate(body:UniverseMapGeneration, response:Response, principal=Depends(generate_principal)):
+        job = await submit_universe_map(body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return job_view(job, queue)
+
+    @app.post('/api/v1/universe-maps/jobs/{ident}/status', response_model=JobView, response_model_exclude_unset=True)
+    async def universe_map_status(ident:UUID, body:UniverseMapCheck, response:Response, principal=Depends(read_principal)):
+        job = await universe_map_job(ident, body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return job_view(job, queue)
+
+    @app.post('/api/v1/universe-maps/jobs/{job_ident}/assets/{ident}/file')
+    async def universe_map_file(job_ident:UUID, ident:UUID, body:UniverseMapCheck, principal=Depends(read_principal)):
+        asset = await universe_map_asset(ident, job_ident, body, principal, queue)
+        if asset.size_bytes < 1 or asset.size_bytes > min(store.settings.max_asset_bytes, 20*1024*1024):
+            raise HTTPException(404)
+        try:
+            path = store.blob_path(asset)
+        except ValueError:
+            raise HTTPException(404) from None
+        if not path.is_file() or path.stat().st_size != asset.size_bytes:
+            raise HTTPException(404)
+        return FileResponse(path, media_type=asset.mime, headers={
+            'Cache-Control':'no-store', 'Vary':'Authorization', 'X-Content-Type-Options':'nosniff'})
+
     @app.get('/api/v1/personal-models')
     async def personal_list(response:Response,principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'
@@ -259,7 +287,7 @@ def register_routes(app, queue, store):
     @app.get('/api/v1/assets',response_model=AssetPage)
     async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
-               type:Literal['portrait','scene','battlemap','cover','voice','music']|None=None,
+               type:Literal['portrait','scene','battlemap','cover','map','voice','music']|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
         actor = await queue.visibility.read_actor(principal)
@@ -269,7 +297,7 @@ def register_routes(app, queue, store):
 
     @app.get('/api/v1/styles',response_model=StylePage)
     def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
-               type:Literal['portrait','scene','battlemap','cover']|None=None,lang:Literal['en','fr']='en',
+               type:Literal['portrait','scene','battlemap','cover','map']|None=None,lang:Literal['en','fr']='en',
                limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'
         return styles_view(queue,universe_ref,type,lang,limit,offset)

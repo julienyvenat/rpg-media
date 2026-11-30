@@ -3,7 +3,7 @@ from string import Formatter
 
 from rpg_media.providers.images import ImageRequest, ProviderError
 
-FORMATS = {"portrait":(1024,1024),"scene":(1536,1024),"battlemap":(1024,1024),"cover":(1024,1536)}
+FORMATS = {"portrait":(1024,1024),"scene":(1536,1024),"battlemap":(1024,1024),"cover":(1024,1536),"map":(1536,1024)}
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ PRESETS = (
     Style("style/fantasy",{"en":"Fantasy painting","fr":"Peinture fantastique"},"Fantasy illustration, painterly lighting. {prompt}"),
     Style("style/ink",{"en":"Ink drawing","fr":"Dessin à l'encre"},"Black ink illustration with clear silhouettes. {prompt}"),
     Style("style/tactical",{"en":"Tactical map","fr":"Carte tactique"},"Orthographic top-down map, no perspective, no text, no grid. {prompt}"),
+    Style("style/world-map",{"en":"World map","fr":"Carte du monde"},"Illustrated world map seen from above, coastlines, relief and regions, no text, no labels, no grid. {prompt}"),
 )
 
 

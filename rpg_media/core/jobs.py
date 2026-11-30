@@ -532,7 +532,9 @@ class JobQueue:
             return job
 
     async def authorize_character_delegator(self, delegator, campaign):
-        if (not isinstance(delegator, dict) or delegator.get('sub') != 'service/characters'
+        # service/characters (portraits) or service/codex (universe maps, never inside a campaign).
+        if (not isinstance(delegator, dict) or delegator.get('sub') not in ('service/characters', 'service/codex')
+                or delegator['sub'] == 'service/codex' and campaign is not None
                 or delegator.get('token_use') != 'service' or not isinstance(delegator.get('campaigns'), dict)
                 or delegator['campaigns'] != ({campaign:'gm'} if campaign else {})):
             raise JobError('forbidden')
