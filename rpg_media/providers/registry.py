@@ -3,6 +3,7 @@ import os
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
+from .local_gpu import LocalImageProvider, LocalSpeechProvider
 from .openrouter_speech import OpenRouterSpeechProvider
 from .sound_banks import CatalogSoundBank, FakeSoundBank, FreesoundBank, SoundBanks
 
@@ -50,6 +51,12 @@ def configured_providers():
         voices = tuple(v.strip() for v in os.environ.get("MEDIA_PIPER_VOICES", "").split(",") if v.strip())
         providers["piper-speech"] = PiperSpeechProvider(url=piper, voice=os.environ.get("MEDIA_PIPER_VOICE", DEFAULT_VOICE),
             voices=voices, timeout=float(os.environ.get("MEDIA_PIPER_TIMEOUT", "30")))
+    # Dedicated GTX 1080 server (identité des PNJ): NPC voices and portraits at no cost, preferred by `default`.
+    gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
+    if gpu:
+        timeout = float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600"))
+        providers["local-speech"] = LocalSpeechProvider(url=gpu, timeout=timeout)
+        providers["local-image"] = LocalImageProvider(url=gpu, timeout=timeout)
     # Paid option (VOX-5): off unless enabled explicitly; MEDIA_BUDGET_EUR (default 0) still bounds every call.
     enabled = os.environ.get("MEDIA_OPENAI_SPEECH_ENABLED", "false")
     if enabled not in ("true", "false"):

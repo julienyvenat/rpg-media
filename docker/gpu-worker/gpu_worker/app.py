@@ -1,0 +1,98 @@
+"""Local GPU server for rpg-media (CDC identité des PNJ, lot 1), run on the dedicated GTX 1080 PC.
+
+One job at a time: every model chosen at the bench (docs/banc-gtx1080 in rpg-platform) fills most of the 8 GB card.
+Contract: docs/local-gpu.md in rpg-media. No authentication: reachable only on the private network.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import logging
+import threading
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+LOG = logging.getLogger("gpu_worker")
+SIZES = {(1024, 1024), (1536, 1024), (1024, 1536)}
+MAX_REFERENCE_BYTES = 10 * 1024 * 1024
+
+
+class SpeechBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["design", "clone"]
+    text: str = Field(min_length=1, max_length=1000)
+    lang: Literal["fr", "en"] = "fr"
+    seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    voice_design: str | None = Field(default=None, min_length=1, max_length=1000)
+    reference_audio: str | None = Field(default=None, max_length=MAX_REFERENCE_BYTES * 4 // 3 + 4)
+    reference_text: str | None = Field(default=None, min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def voice_source(self):
+        if self.mode == "design" and (self.voice_design is None or self.reference_audio is not None):
+            raise ValueError("design needs voice_design only")
+        if self.mode == "clone" and (self.reference_audio is None or self.reference_text is None or self.voice_design):
+            raise ValueError("clone needs reference_audio and reference_text")
+        return self
+
+
+class ImageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prompt: str = Field(min_length=1, max_length=10000)
+    width: int
+    height: int
+    seed: int = Field(default=0, ge=0, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def known_size(self):
+        if (self.width, self.height) not in SIZES:
+            raise ValueError("unsupported size")
+        return self
+
+
+def create_app(backend) -> FastAPI:
+    """`backend` provides models(), design(), clone() returning WAV bytes and image() returning PNG bytes (blocking)."""
+    app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
+    # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
+    lock = threading.Lock()
+
+    def locked(function, *args):
+        with lock:
+            return function(*args)
+
+    async def exclusive(function, *args):
+        # A single queue: the card never holds two models, and requests wait their turn.
+        try:
+            return await asyncio.to_thread(locked, function, *args)
+        except Exception:
+            LOG.exception("generation failed")  # never the text or prompt: they can be GM-only
+            raise HTTPException(500, "generation_failed") from None
+
+    @app.get("/health")
+    async def health():
+        return {"status": "ok", "busy": lock.locked(), "models": backend.models()}
+
+    @app.post("/speech")
+    async def speech(body: SpeechBody):
+        if body.mode == "design":
+            audio = await exclusive(backend.design, body.text, body.lang, body.voice_design, body.seed)
+        else:
+            try:
+                reference = base64.b64decode(body.reference_audio, validate=True)
+            except (binascii.Error, ValueError):
+                raise HTTPException(422, "invalid_reference") from None
+            if not reference.startswith(b"RIFF") or len(reference) > MAX_REFERENCE_BYTES:
+                raise HTTPException(422, "invalid_reference")
+            audio = await exclusive(backend.clone, body.text, body.lang, reference, body.reference_text, body.seed)
+        return Response(audio, media_type="audio/wav")
+
+    @app.post("/image")
+    async def image(body: ImageBody):
+        picture = await exclusive(backend.image, body.prompt, body.width, body.height, body.seed)
+        return Response(picture, media_type="image/png")
+
+    return app

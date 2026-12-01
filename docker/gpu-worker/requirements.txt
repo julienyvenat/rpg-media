@@ -1,0 +1,8 @@
+qwen-tts==0.1.1
+diffusers>=0.32,<0.37
+safetensors
+numpy<2.3
+soundfile
+pillow
+fastapi>=0.110,<1
+uvicorn>=0.29,<1

@@ -21,9 +21,10 @@ from sqlmodel import Session, SQLModel, select
 from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
+from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
-from .models import BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
+from .models import Asset, BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
 from .personal import PersonalModel, PersonalReservation, credential_cipher, personal_view
@@ -386,6 +387,8 @@ class JobQueue:
             from rpg_media.providers.registry import speech_provider_key
             from rpg_media.providers.piper_speech import PiperSpeechProvider
             from rpg_media.providers.speech import OpenAISpeechProvider
+            if generation.provider == 'default' and generation.speech.identity_voice:
+                return await self.resolve_identity_voice(generation)
             if generation.provider == 'default':
                 # Piper is the free default once the operator configured it; otherwise the approved OpenRouter list.
                 piper = self.providers.get('piper-speech')
@@ -394,7 +397,8 @@ class JobQueue:
             if isinstance(provider, FakeSpeechProvider) and generation.model is None:
                 return generation
             # Piper is local and free; OpenAI exists only when the operator enabled the paid option (budget-bound).
-            if (generation.provider, type(provider)) in (('piper-speech', PiperSpeechProvider), ('openai-speech', OpenAISpeechProvider)):
+            if (generation.provider, type(provider)) in (('piper-speech', PiperSpeechProvider), ('openai-speech', OpenAISpeechProvider),
+                                                          ('local-speech', LocalSpeechProvider)):
                 if generation.model is not None and generation.model != provider.model:
                     raise JobError('model_not_approved')
                 return generation
@@ -406,8 +410,18 @@ class JobQueue:
                 raise JobError('provider_unavailable')
             await self.approved_speech_provider(model)
             return generation.model_copy(update={'provider': speech_provider_key(model), 'model': model})
+        if generation.provider == "default":
+            local = self.providers.get("local-image")
+            if (isinstance(local, LocalImageProvider) and generation.model in (None, local.model)
+                    and await local.available()):
+                return generation.model_copy(update={"provider": "local-image"})
+            generation = generation.model_copy(update={"provider": "openrouter-image"})
         provider = self.providers.get(generation.provider)
         if isinstance(provider, FakeImageProvider) and generation.model is None:
+            return generation
+        if isinstance(provider, LocalImageProvider) and generation.provider == "local-image":
+            if generation.model is not None and generation.model != provider.model:
+                raise JobError("model_not_approved")
             return generation
         if generation.provider != "openrouter-image":
             raise JobError("provider_unavailable" if provider is None else "model_not_approved")
@@ -417,6 +431,48 @@ class JobQueue:
             raise JobError("provider_unavailable")
         await self.approved_image_provider(model)
         return generation.model_copy(update={"provider": image_provider_key(model), "model": model})
+
+    async def resolve_identity_voice(self, generation):
+        """NPC voice (identité des PNJ, ID-6/ID-7): the local server when it answers, otherwise a generic voice."""
+        from rpg_media.providers.piper_speech import PiperSpeechProvider
+        from rpg_media.providers.speech import OpenAISpeechProvider
+        local = self.providers.get('local-speech')
+        if isinstance(local, LocalSpeechProvider) and await local.available():
+            return generation.model_copy(update={'provider': 'local-speech'})
+        if generation.speech.voice_design is not None:
+            # No remote equivalent of voice design: candidates wait for the local server (ID-9, night batches).
+            raise JobError('provider_unavailable')
+        policy = self.image_policy(generation.campaign_ref)
+        # Free first (approved OpenRouter model, then Piper), the operator's paid OpenAI option last; each in its format.
+        fallbacks = [(name, audio) for name, audio, available in (
+            ('openrouter-speech', 'mp3', bool((policy and policy.speech_model) or getattr(self.providers, 'default_speech_model', None))),
+            ('piper-speech', 'wav', isinstance(self.providers.get('piper-speech'), PiperSpeechProvider)),
+            ('openai-speech', 'wav', isinstance(self.providers.get('openai-speech'), OpenAISpeechProvider))) if available]
+        if not fallbacks:
+            raise JobError('provider_unavailable')
+        name, audio = fallbacks[0]
+        # A remote voice cannot clone: the line is spoken with a generic voice and cached under its own fingerprint.
+        speech = generation.speech.model_copy(update={'reference_asset_id': None, 'reference_text': None, 'seed': None,
+                                                      'format': audio})
+        return await self.resolve_generation(generation.model_copy(update={'provider': name, 'model': None, 'speech': speech}))
+
+    def reference_voice(self, ident, principal, campaign_ref):
+        """A reference voice the caller controls (owner, GM or preparation service, never a player), from this campaign
+        or from outside any campaign (Studio preparation, the creator's own voices)."""
+        asset = self.store.get(ident.removeprefix('asset/'), principal)
+        roles = principal['campaigns']
+        if (asset is None or asset.type != 'voice' or asset.mime != 'audio/wav'
+                or 'player' in (roles.get(campaign_ref), roles.get(asset.campaign_ref))
+                or asset.campaign_ref not in (None, campaign_ref)):
+            raise JobError('reference_not_found')
+        return asset
+
+    def reference_audio(self, reference):
+        with Session(self.store.engine) as session:
+            asset = session.get(Asset, reference['asset_id'])
+        if asset is None or asset.content_sha256 != reference['sha256']:
+            raise JobError('reference_not_found')
+        return self.store.blob_path(asset).read_bytes()
 
     def prepared(self, generation: Generation, principal, personal_provider=None):
         provider = personal_provider or self.providers.get(generation.provider)
@@ -444,6 +500,15 @@ class JobQueue:
             requests=[speech.model_copy(update={"text":segment}) for segment in split_text(speech.text,provider.max_characters)]
             content={"speech":speech.model_dump(mode="json"),"input_text":generation.speech.text,
                      "segments":[request.model_dump(mode="json") for request in requests]}
+            if speech.identity_voice:
+                if not isinstance(provider,(LocalSpeechProvider,FakeSpeechProvider)):
+                    raise JobError("unsupported_operation")
+                if speech.voice_design is not None and len(requests)>1:
+                    raise JobError("speech_too_long")
+                if speech.reference_asset_id is not None:
+                    # The reference content enters the fingerprint: a replaced reference voice regenerates the lines.
+                    reference=self.reference_voice(speech.reference_asset_id,principal,generation.campaign_ref)
+                    content["reference"]={"asset_id":reference.id,"sha256":reference.content_sha256}
             style=None
             kind="speech"
         for request in requests:
@@ -659,10 +724,11 @@ class JobQueue:
             if not personal and speech:
                 from rpg_media.providers.piper_speech import PiperSpeechProvider
                 from rpg_media.providers.speech import OpenAISpeechProvider
-                direct = (payload["provider"], type(provider)) in (("piper-speech", PiperSpeechProvider), ("openai-speech", OpenAISpeechProvider))
+                direct = (payload["provider"], type(provider)) in (("piper-speech", PiperSpeechProvider), ("openai-speech", OpenAISpeechProvider),
+                                                                   ("local-speech", LocalSpeechProvider))
                 if not isinstance(provider, FakeSpeechProvider) and not direct:
                     await self.approved_speech_provider(payload["model"])
-            if not personal and not speech and not isinstance(provider, FakeImageProvider):
+            if not personal and not speech and not isinstance(provider, (FakeImageProvider, LocalImageProvider)):
                 if payload["model"] not in getattr(self.providers, "image_models", ()) or not isinstance(provider, OpenRouterImageProvider):
                     raise JobError("model_not_approved")
             requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
@@ -677,6 +743,7 @@ class JobQueue:
                 raise JobError("budget_exceeded")
             if current_bound > reserved:
                 raise JobError("budget_exceeded")
+            reference_audio=await asyncio.to_thread(self.reference_audio,payload["reference"]) if payload.get("reference") else None
             entries=[]
             known_actual=0
             for index,request in enumerate(requests):
@@ -714,7 +781,10 @@ class JobQueue:
                 else:
                     sent=True
                 actual=None
-                result=await provider.generate(request)
+                if isinstance(provider, LocalSpeechProvider):
+                    result=await provider.generate(request,reference_audio=reference_audio)
+                else:
+                    result=await provider.generate(request)
                 if personal:
                     if result.cost_currency != 'USD' or result.cost_amount is None or not result.cost_amount.is_finite() or result.cost_amount < 0:
                         raise JobError('cost_unknown')

@@ -16,13 +16,21 @@ from typing import Literal
 
 import httpx
 from PIL import Image, ImageDraw
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 
 class ProviderError(ValueError):
     def __init__(self, code="provider_unavailable"):
         self.code = code
         super().__init__(code)
+
+
+def omit_none(data, keys):
+    """Optional fields added later stay out of dumps when unused, so existing job fingerprints do not change."""
+    for key in keys:
+        if data.get(key) is None:
+            data.pop(key, None)
+    return data
 
 
 class Grid(BaseModel):
@@ -41,6 +49,12 @@ class ImageRequest(BaseModel):
     height: int = Field(ge=16, le=2048)
     lang: Literal["en", "fr"] = "en"
     grid: Grid | None = None
+    # Graine du fournisseur local : une graine différente est un autre candidat (absente si non fournie).
+    seed: int | None = Field(default=None, ge=0, le=2**31-1)
+
+    @model_serializer(mode="wrap")
+    def omit_unused_seed(self, handler):
+        return omit_none(handler(self), ("seed",))
 
     @model_validator(mode="after")
     def valid_grid(self):
