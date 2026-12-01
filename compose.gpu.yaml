@@ -1,0 +1,28 @@
+# Serveur GPU local (identité des PNJ, lot 1), seul sur le PC GTX 1080 : `docker compose -f compose.gpu.yaml up -d --build`
+# ou `docker\gpu-worker\start-gpu-worker.ps1` sous Windows. rpg-media le joint par MEDIA_LOCAL_GPU_URL (réseau privé).
+name: rpg-gpu-worker
+
+services:
+  gpu-worker:
+    build: docker/gpu-worker
+    image: rpg-gpu-worker:local
+    restart: unless-stopped
+    ports:
+      # Pas d'authentification : ce port ne doit être joignable que depuis le réseau privé (Tailscale ou réseau local).
+      - "${GPU_WORKER_PORT:-8090}:8090"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    shm_size: 4gb
+    volumes:
+      # Modèles Hugging Face conservés entre deux démarrages (même contenu que le banc, ~20 Go).
+      - hf-cache:/cache
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hf-cache:

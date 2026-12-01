@@ -13,9 +13,9 @@ import wave
 from mutagen.mp3 import MP3
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .images import ProviderError
+from .images import ProviderError, omit_none
 
 
 def validate_audio(content, mime):
@@ -46,6 +46,27 @@ class SpeechRequest(BaseModel):
     lang: Literal["en","fr"] = "en"
     character_ref: str | None = Field(default=None,max_length=300)
     format: Literal["mp3","wav"] = "mp3"
+    # Identité des PNJ (lot 1) : conception d'une voix ou clonage d'une voix de référence, par le fournisseur local.
+    voice_design: str | None = Field(default=None,min_length=1,max_length=1000)
+    reference_asset_id: str | None = Field(default=None,pattern=r"^asset/[0-9a-f-]{36}$")
+    reference_text: str | None = Field(default=None,min_length=1,max_length=2000)
+    seed: int | None = Field(default=None,ge=0,le=2**31-1)
+
+    @model_validator(mode="after")
+    def one_voice_source(self):
+        if self.voice_design is not None and self.reference_asset_id is not None:
+            raise ValueError("Voice design and reference are exclusive")
+        if (self.reference_asset_id is None) != (self.reference_text is None):
+            raise ValueError("Reference requires its transcription")
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unused_identity(self, handler):
+        return omit_none(handler(self),("voice_design","reference_asset_id","reference_text","seed"))
+
+    @property
+    def identity_voice(self):
+        return self.voice_design is not None or self.reference_asset_id is not None
 
 
 def split_text(text: str, limit=4096) -> list[str]:

@@ -120,6 +120,9 @@ test sans réseau, choisir explicitement `provider: "fake-image"`, ou
 `provider: "fake-speech"` avec `speech.format: "wav"`. Le format MP3 est
 refusé par la fixture vocale, sans conversion implicite.
 
+Fournisseur local GPU (`local-image`, `local-speech`, `MEDIA_LOCAL_GPU_URL`), champs `voice_design`,
+`reference_asset_id`, `reference_text`, `seed` et repli de `provider: "default"` : voir [local-gpu](local-gpu.md).
+
 Registre : fake-image/fake-speech disponibles sur sélection explicite. Images
 réelles : `openrouter-image`, clé `OPENROUTER_API_KEY`, liste CSV obligatoire
 `MEDIA_OPENROUTER_FREE_IMAGE_MODELS` et défaut `MEDIA_OPENROUTER_IMAGE_MODEL`

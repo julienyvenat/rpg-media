@@ -122,7 +122,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return job_view(job,queue)
         return await invoke(ctx,'generate_image',operation)
 
-    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech ; défaut openrouter-speech et MP3. Segmentation et budget réservés avant appel ; coût personnel comptabilisé sur reçus USD, sinon gratuit. fake-speech produit une tonalité WAV, pas une voix parlée. Retourne un job, aucun base64.')
+    @server.tool(description='Narration ou dialogue PNJ FR/EN, body identique au POST REST speech ; défaut openrouter-speech et MP3. Segmentation et budget réservés avant appel ; coût personnel comptabilisé sur reçus USD, sinon gratuit. fake-speech produit une tonalité WAV, pas une voix parlée. Voix de PNJ (WAV) : voice_design (conception) ou reference_asset_id + reference_text (clonage), seed pour une autre candidate ; provider default → GPU local, repli voix générique (docs/local-gpu.md). Retourne un job, aucun base64.')
     async def generate_speech(body:SpeechGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))

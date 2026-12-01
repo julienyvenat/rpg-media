@@ -1,0 +1,100 @@
+"""Local GPU server (dedicated GTX 1080, CDC identité des PNJ, lot 1): Qwen3-TTS voices and SD 1.5 portraits, cost 0.
+
+The server (`gpu-worker/`) runs one job at a time and keeps one model in VRAM; see docs/local-gpu.md for its contract.
+"""
+from __future__ import annotations
+
+import base64
+from decimal import Decimal
+
+import httpx
+
+from .images import ImageProvider, ImageResult, ProviderError, finish_image
+from .piper_speech import piper_url
+from .speech import SpeechProvider, SpeechResult, validate_audio
+
+
+class LocalGpu:
+    """Shared HTTP client settings; plain HTTP is allowed because the server is only reachable on the private network."""
+
+    def __init__(self, *, url, transport=None, timeout=600.0, max_bytes=20*1024*1024):
+        if max_bytes < 1 or not 0 < timeout <= 3600:
+            raise ProviderError("provider_not_configured")
+        self.url, self.transport, self.timeout, self.max_bytes = piper_url(url), transport, timeout, max_bytes
+
+    def client(self, timeout):
+        return httpx.AsyncClient(transport=self.transport, timeout=timeout, follow_redirects=False, trust_env=False)
+
+    async def available(self) -> bool:
+        """Quick health check used to choose between the local server and the fallback at submission."""
+        try:
+            async with self.client(5.0) as client:
+                return (await client.get(self.url + "/health")).status_code == 200
+        except Exception:
+            return False
+
+    async def post(self, path, body) -> bytes:
+        try:
+            async with self.client(self.timeout) as client:
+                async with client.stream("POST", self.url + path, json=body) as response:
+                    if response.status_code != 200:
+                        raise ProviderError("provider_unavailable")
+                    content = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        content.extend(chunk)
+                        if len(content) > self.max_bytes:
+                            raise ProviderError("provider_response_too_large")
+            return bytes(content)
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("provider_unavailable") from None
+
+
+class LocalSpeechProvider(LocalGpu, SpeechProvider):
+    """Voice design (Qwen3-TTS 1.7B VoiceDesign) or cloning of a confirmed reference voice (Qwen3-TTS 1.7B Base), fp32."""
+    name = "local-speech"
+    model = "qwen3-tts-1.7b"
+    # A designed voice must come from a single segment; lines are short anyway (about 34 s of GPU per 6 s of audio).
+    max_characters = 1000
+
+    def validate_format(self, request):
+        if request.format != "wav":
+            raise ProviderError("unsupported_format")
+        if not request.identity_voice:
+            raise ProviderError("unsupported_voice")
+
+    def cost_upper_bound(self, request):
+        return Decimal("0")
+
+    async def generate(self, request, *, reference_audio: bytes | None = None):
+        self.validate_format(request)
+        if len(request.text) > self.max_characters:
+            raise ProviderError("speech_too_long")
+        body = {"text": request.text, "lang": request.lang, "seed": request.seed or 0}
+        if request.voice_design is not None:
+            body.update(mode="design", voice_design=request.voice_design)
+        else:
+            if not reference_audio:
+                raise ProviderError("unsupported_voice")
+            body.update(mode="clone", reference_text=request.reference_text,
+                        reference_audio=base64.b64encode(reference_audio).decode())
+        data = await self.post("/speech", body)
+        validate_audio(data, "audio/wav")
+        return SpeechResult(data, "audio/wav", self.name, self.model, Decimal("0"), "EUR")
+
+
+class LocalImageProvider(LocalGpu, ImageProvider):
+    """Stable Diffusion 1.5, fp32: the server draws at half size (SD 1.5 native resolution) and upscales to the request."""
+    name = "local-image"
+    model = "stable-diffusion-v1-5"
+    estimated_cost = Decimal("0")
+
+    def cost_upper_bound(self, request):
+        return Decimal("0")
+
+    async def generate(self, request):
+        self.validate_format(request)
+        data = await self.post("/image", {"prompt": request.prompt, "width": request.width, "height": request.height,
+                                          "seed": request.seed or 0})
+        return ImageResult(finish_image(data, request), "image/png", self.name, self.model, Decimal("0"), "EUR")

@@ -1,0 +1,5 @@
+# Empêche pip de remplacer le torch cu126 installé avant (compatible Pascal).
+torch==2.7.1
+torchaudio==2.7.1
+# sox 1.5.0 n'existe qu'en source et son setup.py importe numpy : la 1.4.1 a une roue.
+sox==1.4.1

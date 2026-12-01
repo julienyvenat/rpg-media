@@ -26,6 +26,8 @@ Le service characters vérifie la propriété de ses portraits via le
 [contrat serveur dédié](docs/character-portrait-ownership.md).
 La préparation du scénario (Studio, hors campagne : scope de service `media:prepare`) et les banques de sons
 (catalogue de l'opérateur, Freesound, avec licence et attribution) : [préparation](docs/preparation.md).
+Voix et portraits des PNJ sur le PC GTX 1080 dédié (`local-speech`, `local-image`, coût 0, repli OpenAI / OpenRouter) :
+[fournisseur local GPU](docs/local-gpu.md).
 
 ## Installation
 
