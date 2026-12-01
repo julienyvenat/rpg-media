@@ -29,7 +29,8 @@ Configuration de rpg-media :
 - `voice_design` : description de la voix (1 000 caractères au plus). Le texte est l'extrait de 10 à 30 s
   qui deviendra la voix de référence ; il n'est jamais découpé (`speech_too_long` au-delà de 1 000 caractères).
 - `reference_asset_id` + `reference_text` : voix de référence confirmée (asset `voice` WAV) et sa transcription.
-  L'asset doit être lisible par l'appelant **et** l'appelant ne doit pas être joueur de sa campagne
+  L'asset doit être lisible par l'appelant, appartenir à la campagne de la demande ou à aucune campagne
+  (préparation du Studio, voix du créateur), et l'appelant ne doit être joueur ni de l'une ni de l'autre
   (`reference_not_found` sinon). Le sha256 de la référence entre dans l'empreinte : remplacer la référence
   régénère les répliques.
 - `seed` : une graine différente donne une autre candidate (CDC : 3 à 5 voix ou portraits proposés).
@@ -45,11 +46,14 @@ Le choix se fait à la soumission, après un contrôle `GET /health` (5 s au plu
 |---|---|---|
 | Image | `local-image` | modèle OpenRouter gratuit approuvé (politique de campagne, puis défaut opérateur) |
 | Voix avec `voice_design` | `local-speech` | `provider_unavailable` : la candidate attend le PC (génération nocturne, ID-9) |
-| Réplique avec référence | `local-speech` | voix générique : `openai-speech` si l'opérateur l'a activé (budget), sinon `openrouter-speech` approuvé, sinon Piper (voix du narrateur) ; sinon `provider_unavailable` et la table applique S-4 |
+| Réplique avec référence | `local-speech` | voix générique, gratuite d'abord : `openrouter-speech` approuvé (MP3), sinon Piper (voix du narrateur, WAV), sinon `openai-speech` si l'opérateur a activé l'option payante (budget) ; sinon `provider_unavailable` et la table applique S-4 |
 | Voix sans description ni référence | inchangé : Piper, puis OpenRouter | inchangé |
 
-Une réplique produite en repli perd les champs de clonage et garde sa propre empreinte : une nouvelle demande,
-une fois le PC rallumé, produit la version clonée. Si le PC s'arrête pendant un job, le job échoue
+Une réplique produite en repli perd les champs de clonage (et le `model` local demandé), prend le format du
+fournisseur de repli et garde sa propre empreinte : une nouvelle demande, une fois le PC rallumé, produit la
+version clonée. Le choix précède la recherche dans le cache : PC éteint, une réplique déjà clonée n'est pas
+retrouvée par une nouvelle soumission. Les appelants gardent donc l'`asset_id` obtenu (fiche PNJ du codex)
+au lieu de resoumettre. Si le PC s'arrête pendant un job, le job échoue
 (`provider_unavailable`) ; la soumission suivante choisit le repli. L'image explicite `provider: "openrouter-image"`
 (défaut REST actuel) ne change pas : les appelants qui veulent le GPU local envoient `"default"` ou `"local-image"`.
 

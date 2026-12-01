@@ -9,6 +9,7 @@ import asyncio
 import base64
 import binascii
 import logging
+import threading
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -56,16 +57,20 @@ class ImageBody(BaseModel):
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes and image() returning PNG bytes (blocking)."""
     app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
-    lock = asyncio.Lock()
+    # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
+    lock = threading.Lock()
+
+    def locked(function, *args):
+        with lock:
+            return function(*args)
 
     async def exclusive(function, *args):
         # A single queue: the card never holds two models, and requests wait their turn.
-        async with lock:
-            try:
-                return await asyncio.to_thread(function, *args)
-            except Exception:
-                LOG.exception("generation failed")  # never the text or prompt: they can be GM-only
-                raise HTTPException(500, "generation_failed") from None
+        try:
+            return await asyncio.to_thread(locked, function, *args)
+        except Exception:
+            LOG.exception("generation failed")  # never the text or prompt: they can be GM-only
+            raise HTTPException(500, "generation_failed") from None
 
     @app.get("/health")
     async def health():

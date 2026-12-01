@@ -270,3 +270,40 @@ def test_image_default_prefers_local_then_falls_back_to_openrouter(store):
     # Rien de configuré en repli : indisponible.
     with pytest.raises(JobError, match="provider_unavailable"):
         run(queue_with(store, **{"local-image": Gpu(up=False).image()}).submit(portrait, OWNER))
+
+
+def test_clone_fallback_prefers_free_openrouter_in_its_format(store):
+    from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
+    from rpg_media.providers.registry import speech_provider_key
+    from rpg_media.providers.speech import OpenAISpeechProvider
+    registry = ProviderRegistry({"local-speech": Gpu(up=False).speech(), "piper-speech": Piper().provider(),
+                                 "openai-speech": OpenAISpeechProvider(api_key="sk-test"),
+                                 speech_provider_key("free/voice"): OpenRouterSpeechProvider(api_key="k", model="free/voice")},
+                                speech_models=("free/voice",), default_speech_model="free/voice")
+    queue = JobQueue(store, registry, membership=membership)
+    queue.approved_speech_provider = lambda model, verify_free=False: asyncio.sleep(0, registry[speech_provider_key(model)])
+    reference = store.create(wav(), type="voice", mime="audio/wav", request_fingerprint="r", owner_sub="user/alice",
+                             campaign_ref="campaign/alpha", provider="local-speech")
+    line = speech(text="Pas un pas de plus !", reference_asset_id=reference.id, reference_text="x")
+    # Gratuit d'abord (OpenRouter approuvé, en MP3), le modèle local demandé n'est pas transmis au repli.
+    job = run(queue.submit(line.model_copy(update={"model": "qwen3-tts-1.7b"}), OWNER))
+    assert job.request["provider"] == speech_provider_key("free/voice") and job.request["speech"]["format"] == "mp3"
+    # Sans OpenRouter : Piper (gratuit) passe avant l'option OpenAI payante.
+    del registry[speech_provider_key("free/voice")]
+    registry.default_speech_model = None
+    assert run(queue.submit(line, OWNER)).request["provider"] == "piper-speech"
+
+
+def test_player_never_clones_even_their_own_voice(store):
+    queue = queue_with(store, **{"local-speech": Gpu().speech()})
+    player = {**OWNER, "sub": "user/paul", "campaigns": {"campaign/alpha": "player"}}
+    own = store.create(wav(), type="voice", mime="audio/wav", request_fingerprint="p", owner_sub="user/paul",
+                       campaign_ref=None, provider="local-speech")
+    with pytest.raises(JobError, match="reference_not_found"):
+        run(queue.submit(speech(text="Bonjour.", reference_asset_id=own.id, reference_text="x"), player))
+    # Une référence d'une autre campagne ne sert pas ici, même pour un MJ des deux.
+    gm = {**OWNER, "campaigns": {"campaign/alpha": "gm", "campaign/beta": "gm"}}
+    beta = store.create(wav(), type="voice", mime="audio/wav", request_fingerprint="b", owner_sub="user/alice",
+                        campaign_ref="campaign/beta", provider="local-speech")
+    with pytest.raises(JobError, match="reference_not_found"):
+        run(queue.submit(speech(text="Bonjour.", reference_asset_id=beta.id, reference_text="x"), gm))

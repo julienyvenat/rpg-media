@@ -443,21 +443,27 @@ class JobQueue:
             # No remote equivalent of voice design: candidates wait for the local server (ID-9, night batches).
             raise JobError('provider_unavailable')
         policy = self.image_policy(generation.campaign_ref)
-        fallbacks = [name for name, available in (
-            ('openai-speech', isinstance(self.providers.get('openai-speech'), OpenAISpeechProvider)),
-            ('openrouter-speech', bool((policy and policy.speech_model) or getattr(self.providers, 'default_speech_model', None))),
-            ('piper-speech', isinstance(self.providers.get('piper-speech'), PiperSpeechProvider))) if available]
+        # Free first (approved OpenRouter model, then Piper), the operator's paid OpenAI option last; each in its format.
+        fallbacks = [(name, audio) for name, audio, available in (
+            ('openrouter-speech', 'mp3', bool((policy and policy.speech_model) or getattr(self.providers, 'default_speech_model', None))),
+            ('piper-speech', 'wav', isinstance(self.providers.get('piper-speech'), PiperSpeechProvider)),
+            ('openai-speech', 'wav', isinstance(self.providers.get('openai-speech'), OpenAISpeechProvider))) if available]
         if not fallbacks:
             raise JobError('provider_unavailable')
+        name, audio = fallbacks[0]
         # A remote voice cannot clone: the line is spoken with a generic voice and cached under its own fingerprint.
-        speech = generation.speech.model_copy(update={'reference_asset_id': None, 'reference_text': None, 'seed': None})
-        return await self.resolve_generation(generation.model_copy(update={'provider': fallbacks[0], 'speech': speech}))
+        speech = generation.speech.model_copy(update={'reference_asset_id': None, 'reference_text': None, 'seed': None,
+                                                      'format': audio})
+        return await self.resolve_generation(generation.model_copy(update={'provider': name, 'model': None, 'speech': speech}))
 
-    def reference_voice(self, ident, principal):
-        """A reference voice the caller controls (owner, GM or preparation service, never a player)."""
+    def reference_voice(self, ident, principal, campaign_ref):
+        """A reference voice the caller controls (owner, GM or preparation service, never a player), from this campaign
+        or from outside any campaign (Studio preparation, the creator's own voices)."""
         asset = self.store.get(ident.removeprefix('asset/'), principal)
+        roles = principal['campaigns']
         if (asset is None or asset.type != 'voice' or asset.mime != 'audio/wav'
-                or principal['campaigns'].get(asset.campaign_ref) == 'player'):
+                or 'player' in (roles.get(campaign_ref), roles.get(asset.campaign_ref))
+                or asset.campaign_ref not in (None, campaign_ref)):
             raise JobError('reference_not_found')
         return asset
 
@@ -501,7 +507,7 @@ class JobQueue:
                     raise JobError("speech_too_long")
                 if speech.reference_asset_id is not None:
                     # The reference content enters the fingerprint: a replaced reference voice regenerates the lines.
-                    reference=self.reference_voice(speech.reference_asset_id,principal)
+                    reference=self.reference_voice(speech.reference_asset_id,principal,generation.campaign_ref)
                     content["reference"]={"asset_id":reference.id,"sha256":reference.content_sha256}
             style=None
             kind="speech"

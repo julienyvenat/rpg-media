@@ -108,3 +108,18 @@ def test_rpg_media_providers_speak_the_worker_contract():
     failing = LocalImageProvider(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(FakeBackend(fail=True))))
     with pytest.raises(ProviderError, match="provider_unavailable"):
         asyncio.run(failing.generate(ImageRequest(type="portrait", prompt="x", width=1024, height=1024)))
+
+
+def test_cancelled_request_keeps_the_card_until_its_job_ends():
+    backend = FakeBackend(delay=0.3)
+    app = create_app(backend)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gpu") as client:
+            body = {"prompt": "p", "width": 1024, "height": 1024}
+            first = asyncio.create_task(client.post("/image", json=body))
+            await asyncio.sleep(0.05)
+            first.cancel()  # client gone: the GPU thread still runs
+            return await client.post("/image", json=body)
+
+    assert asyncio.run(scenario()).status_code == 200 and not backend.overlap
