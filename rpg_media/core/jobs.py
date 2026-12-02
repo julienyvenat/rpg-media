@@ -490,7 +490,7 @@ class JobQueue:
             if not isinstance(provider,SoundBank):
                 raise JobError("unsupported_operation")
             requests=[generation.sound]
-            content={"sound":generation.sound.model_dump(mode="json")}
+            content={"sound":generation.sound.fingerprint_dump()}
             style=None
             kind="sound"
         else:

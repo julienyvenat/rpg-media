@@ -9,6 +9,9 @@ générée est hors périmètre) : sans résultat, le job échoue en `sound_not_
 - `freesound` : API v2 de Freesound (`FREESOUND_API_KEY`), aperçu MP3 haute qualité ; la licence et l'auteur viennent
   de la fiche du son.
 - `sound-banks` (choix `default`) : le catalogue d'abord (local, immédiat), puis Freesound.
+
+Catégorie `cry` (CDC Identité des PNJ, lot 4, ID-10) : cri d'animal ou de créature qui ne parle pas, son court (1 à 30 s
+par défaut). Le catalogue et la fixture séparent cris et ambiances ; Freesound ne les distingue que par la durée.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from urllib.parse import urlsplit
 import wave
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .images import ProviderError
 
@@ -40,8 +43,20 @@ class SoundRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1, max_length=200)
     lang: Literal["en", "fr"] = "en"
+    category: Literal["ambiance", "cry"] = "ambiance"
     min_seconds: int = Field(default=5, ge=1, le=600)
     max_seconds: int = Field(default=600, ge=1, le=1800)
+
+    @model_validator(mode="before")
+    @classmethod
+    def short_cries(cls, value):
+        if isinstance(value, dict) and value.get("category") == "cry":
+            value = {"min_seconds": 1, "max_seconds": 30, **value}
+        return value
+
+    def fingerprint_dump(self) -> dict:
+        """Contenu du job : une ambiance garde l'empreinte d'avant la catégorie (même requête, même job)."""
+        return self.model_dump(mode="json", exclude={"category"} if self.category == "ambiance" else None)
 
 
 @dataclass(frozen=True)
@@ -99,17 +114,21 @@ class FakeSoundBank(SoundBank):
     name = "fake-sound-bank"
     model = "fixture-v1"
     SOUNDS = (
-        ("cave", {"cave", "grotte", "caverne", "underground", "souterrain", "drip"}, "Cave drips"),
-        ("tavern", {"tavern", "taverne", "auberge", "inn", "crowd", "foule"}, "Tavern crowd"),
-        ("storm", {"storm", "orage", "thunder", "tonnerre", "rain", "pluie"}, "Thunderstorm"),
-        ("forest", {"forest", "foret", "birds", "oiseaux", "wind", "vent"}, "Forest birds"),
+        ("cave", {"cave", "grotte", "caverne", "underground", "souterrain", "drip"}, "Cave drips", "ambiance"),
+        ("tavern", {"tavern", "taverne", "auberge", "inn", "crowd", "foule"}, "Tavern crowd", "ambiance"),
+        ("storm", {"storm", "orage", "thunder", "tonnerre", "rain", "pluie"}, "Thunderstorm", "ambiance"),
+        ("forest", {"forest", "foret", "birds", "oiseaux", "wind", "vent"}, "Forest birds", "ambiance"),
+        ("boar", {"boar", "sanglier", "pig", "cochon", "grunt", "grognement"}, "Boar grunt", "cry"),
+        ("cow", {"cow", "vache", "boeuf", "ox", "bull", "taureau", "moo"}, "Cow moo", "cry"),
+        ("wolf", {"wolf", "loup", "howl", "hurlement"}, "Wolf howl", "cry"),
+        ("horse", {"horse", "cheval", "neigh", "hennissement"}, "Horse neigh", "cry"),
     )
 
     async def find(self, request):
         self.validate_format(request)
         query = words(request.query)
-        for ident, tags, title in self.SOUNDS:
-            if query & tags:
+        for ident, tags, title, category in self.SOUNDS:
+            if category == request.category and query & tags:
                 return SoundResult(tone(ident), "audio/wav", self.name, self.model, title, "Fake sound bank",
                                    f"https://sounds.invalid/{ident}", "CC0-1.0", f"{title} (fixture)", ident)
         raise ProviderError("sound_not_found")
@@ -118,6 +137,7 @@ class FakeSoundBank(SoundBank):
 class CatalogEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     file: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.()-]*\.(mp3|wav)$")
+    category: Literal["ambiance", "cry"] = "ambiance"
     tags: list[str] = Field(min_length=1, max_length=50)
     title: str = Field(min_length=1, max_length=200)
     source: str = Field(min_length=1, max_length=300)
@@ -154,6 +174,8 @@ class CatalogSoundBank(SoundBank):
         query = words(request.query)
         scored = []
         for position, entry in enumerate(self.entries):
+            if entry.category != request.category:
+                continue
             tags = set().union(*(words(tag) for tag in entry.tags)) | words(entry.title)
             score = len(query & tags)
             if score:
