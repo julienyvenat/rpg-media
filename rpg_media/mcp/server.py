@@ -129,7 +129,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return job_view(job,queue)
         return await invoke(ctx,'generate_speech',operation)
 
-    @server.tool(description='Ambiance ou musique de scène cherchée dans les banques de sons (catalogue de l’opérateur, puis Freesound), body identique au POST REST sounds ; jamais générée. L’asset garde source, licence et attribution. Sans résultat : job en échec sound_not_found. fake-sound-bank est une fixture.')
+    @server.tool(description='Ambiance ou musique de scène, ou cri de créature (sound.category = cry, son court), cherché dans les banques de sons (catalogue de l’opérateur, puis Freesound), body identique au POST REST sounds ; jamais généré. L’asset garde source, licence et attribution. Sans résultat : job en échec sound_not_found. fake-sound-bank est une fixture.')
     async def generate_sound(body:SoundGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))
