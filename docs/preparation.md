@@ -51,7 +51,8 @@ s'élargit.
 
 Une créature qui ne parle pas (vache, sanglier, loup…) a un cri tiré des mêmes banques : `"sound": {"query": "sanglier",
 "category": "cry"}`. Un cri est un son court (1 à 30 s par défaut, `min_seconds` / `max_seconds` pour changer) ; une
-recherche d'ambiance ne renvoie jamais un cri, ni l'inverse. Dans `catalog.json`, une entrée de cri porte
+recherche d'ambiance du catalogue ou de la fixture ne renvoie jamais un cri, ni l'inverse (Freesound ne les distingue
+que par la durée). Dans `catalog.json`, une entrée de cri porte
 `"category": "cry"` et des mots-clés par créature (nom FR/EN, et `monster/<slug>` du codex si on veut) ; sans
 `category`, une entrée reste une ambiance, comme avant. L'asset est de type `music`, avec `generation_parameters.request.category
 = "cry"`, et garde source, licence et attribution comme les ambiances. Une requête d'ambiance garde son empreinte d'avant

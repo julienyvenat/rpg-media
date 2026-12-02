@@ -11,7 +11,7 @@ générée est hors périmètre) : sans résultat, le job échoue en `sound_not_
 - `sound-banks` (choix `default`) : le catalogue d'abord (local, immédiat), puis Freesound.
 
 Catégorie `cry` (CDC Identité des PNJ, lot 4, ID-10) : cri d'animal ou de créature qui ne parle pas, son court (1 à 30 s
-par défaut) ; une recherche d'ambiance ne renvoie jamais un cri, ni l'inverse.
+par défaut). Le catalogue et la fixture séparent cris et ambiances ; Freesound ne les distingue que par la durée.
 """
 from __future__ import annotations
 
