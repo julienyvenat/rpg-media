@@ -6,6 +6,7 @@ from rpg_kit.hub import AsyncHubClient, HubUnavailable
 from rpg_kit.secrets import read_token_file
 
 from .jobs import JobError
+from .observability import current_request_id
 from .service_token import ServiceTokenProvider
 
 
@@ -43,8 +44,8 @@ class HubMembership:
 
     async def __call__(self, principal, campaign):
         try:
-            # rpg-kit sends and expects campaign_ref '' for "no campaign", as the hub answers.
-            membership = await self.client.check(principal["sub"], campaign or "")
+            # rpg-kit sends and expects campaign_ref '' for "no campaign", as the hub answers; without an id it makes one.
+            membership = await self.client.check(principal["sub"], campaign or "", request_id=current_request_id())
         except HubUnavailable as error:
             if campaign and error.reason == "hub_forbidden":
                 raise CampaignNotAllocated() from None

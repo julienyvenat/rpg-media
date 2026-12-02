@@ -12,7 +12,7 @@ import json
 import os
 import re
 from typing import Awaitable, Callable
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, text, inspect
@@ -24,6 +24,7 @@ from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
+from .observability import CONTEXT, begin, bind, current_request_id
 from .models import Asset, BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
@@ -586,7 +587,9 @@ class JobQueue:
             committed = committed_micros(session)
             if committed+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
                 raise JobError("budget_exceeded")
-            job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint, request=payload)
+            # Outside the fingerprint: the worker reopens the submitting action's context for this job.
+            job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint,
+                      request={**payload, "request_id": current_request_id()})
             session.add(job)
             session.flush()
             session.add(BudgetReservation(job_id=job.id, estimated_eur_micros=reserve))
@@ -694,6 +697,15 @@ class JobQueue:
         job=await asyncio.to_thread(self.claim)
         if job is None:
             return False
+        # Persisted job: its lines and outgoing calls carry the submitting request id (fresh one for older rows).
+        context_token=begin(job.request.get("request_id") or str(uuid4()))
+        bind(user_id=job.owner_sub)
+        try:
+            return await self.run_job(job)
+        finally:
+            CONTEXT.reset(context_token)
+
+    async def run_job(self, job):
         sent=False
         actual=None
         personal_actual=None

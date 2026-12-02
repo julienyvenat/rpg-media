@@ -18,6 +18,11 @@ import httpx
 from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from rpg_media.core.observability import NO_REQUEST_ID
+
+# Third-party AI providers and their result URLs never receive our request id.
+THIRD_PARTY = {NO_REQUEST_ID: True}
+
 
 class ProviderError(ValueError):
     def __init__(self, code="provider_unavailable"):
@@ -163,7 +168,7 @@ class RemoteImageProvider(ImageProvider):
     async def json_request(self, method, url, *, headers=None, body=None):
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=60, follow_redirects=False,trust_env=False) as client:
-                async with client.stream(method,url,headers=headers,json=body) as response:
+                async with client.stream(method,url,headers=headers,json=body,extensions=THIRD_PARTY) as response:
                     if response.status_code == 429:
                         raise ProviderError("provider_rate_limited")
                     if response.status_code in (401,403):
@@ -212,7 +217,7 @@ class RemoteImageProvider(ImageProvider):
             # Pin the validated IP, retaining TLS hostname and Host, to avoid DNS rebinding.
             target = url.copy_with(host=sorted(ips)[0])
             async with httpx.AsyncClient(transport=self.transport,timeout=15,follow_redirects=False,trust_env=False) as client:
-                async with client.stream("GET",target,headers={"Host":url.host},extensions={"sni_hostname":url.host}) as response:
+                async with client.stream("GET",target,headers={"Host":url.host},extensions={"sni_hostname":url.host,**THIRD_PARTY}) as response:
                     if response.status_code != 200 or response.headers.get("content-type","").split(";")[0] not in ("image/png","image/jpeg"):
                         raise ProviderError("invalid_image")
                     data = bytearray()
