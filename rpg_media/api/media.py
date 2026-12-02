@@ -90,7 +90,7 @@ def job_view(job,queue):
 
 def styles_view(queue,universe_ref=None,type=None,lang='en',limit=50,offset=0):
     formats={key:list(value) for key,value in FORMATS.items() if type is None or key==type}
-    choices=queue.styles.list(universe_ref)
+    choices=queue.styles.list(universe_ref,type)
     # Overrides replace presets for the same id in the selected universe.
     styles={style.id:style for style in choices}
     items=[{'id':style.id,'name':style.name,'display_name':style.name[lang] or style.name['en'],

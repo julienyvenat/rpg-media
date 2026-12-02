@@ -48,7 +48,8 @@ assets de sa campagne ; service : uniquement campagnes gm explicites.
 lang en/fr choisit display_title, avec repli en ; title et provenance
 bilingues sont conservés. Les lectures privées utilisent les claims JWT.
 `GET /api/v1/styles` utilise le même scope et la même pagination ; filtre
-univers/type image, noms localisés et dimensions. Les overrides d'univers
+univers/type image (seuls les styles compatibles avec le type), noms localisés
+et dimensions. Styles de cartes : voir `image-providers.md`. Les overrides d'univers
 remplacent les presets portant le même ID. Aucun template de prompt exposé.
 
 Cartes d'univers déléguées (CDC « Créer un univers par chat », lot 6) : seul
