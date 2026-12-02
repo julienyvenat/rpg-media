@@ -34,10 +34,20 @@ n'entraîne aucun retry automatique facturable. Tests exclusivement simulés,
 aucune clé réelle ni appel fournisseur dans la suite.
 
 Les styles immuables ont identifiant, version, nom FR/EN, template et portée
-univers. Les presets fantasy, ink et tactical sont disponibles ; un style
+univers. Les presets fantasy, ink, tactical et les styles de cartes sont disponibles ; un style
 d'univers ne sort pas de sa portée. Seul `{prompt}` est autorisé dans le
 template, sans accès aux attributs Python. La version et le prompt effectif
 entrent dans l'empreinte des jobs.
+
+Styles des cartes (CDC « Direction artistique », lot 5, EX-DA-1) : images
+peintes, éclairage dramatique, sans texte ni grille. Vue aérienne oblique pour
+le monde (`style/world-map`, version 2) et les régions (`style/region-map`),
+vue de dessus pour les lieux d'exploration (`style/place-map`) et les
+battlemaps (`style/battlemap`). Chaque style de carte déclare ses types
+(`supported_types`) : `GET /styles?type=` ne propose que les styles
+compatibles et un style demandé pour un autre type est refusé
+(`style_not_found`). Sans `style_id`, un `map` reçoit `style/world-map` et une
+`battlemap` reçoit `style/battlemap` ; régions et lieux passent leur style.
 
 La grille d'une battlemap carrée est dessinée localement, origine top-left,
 après validation de la taille : lignes tous les `cell_size_px`, dimensions
