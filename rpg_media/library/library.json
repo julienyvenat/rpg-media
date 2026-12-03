@@ -1,0 +1,525 @@
+[
+ {
+  "id": "track/teller-of-the-tales",
+  "kind": "music",
+  "title": "Teller of the Tales",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "narration",
+   "calme"
+  ],
+  "style": "medieval",
+  "duration_seconds": 212,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Teller of the Tales\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Teller of the Tales », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400020",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Teller%20of%20the%20Tales.mp3",
+  "sha256": "320b37a09fc37ec5962c975563541bee9bcbf1208b0181789248780286f4c1d4",
+  "size_bytes": 6798250,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/midnight-tale",
+  "kind": "music",
+  "title": "Midnight Tale",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "narration",
+   "repos",
+   "taverne"
+  ],
+  "style": "medieval",
+  "duration_seconds": 162,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Midnight Tale\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Midnight Tale », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900004",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Midnight%20Tale.mp3",
+  "sha256": "c2862369ae8ed2ae36468bf87f5a77bfa56b9944fd8ebd9703e99a8bc7a6e863",
+  "size_bytes": 6466790,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/celtic-impulse",
+  "kind": "music",
+  "title": "Celtic Impulse",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "exploration"
+  ],
+  "style": "celtique",
+  "duration_seconds": 158,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Celtic Impulse\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Celtic Impulse », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100297",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Celtic%20Impulse.mp3",
+  "sha256": "25db9b02ceb9875234f323cc89d38dcdbff2f0bb232d1dd0f662aa9ca5eddd8f",
+  "size_bytes": 6446732,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/the-path-of-the-goblin-king",
+  "kind": "music",
+  "title": "The Path of the Goblin King",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "exploration",
+   "mystere"
+  ],
+  "style": "medieval",
+  "duration_seconds": 206,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"The Path of the Goblin King\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« The Path of the Goblin King », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100873",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20Path%20of%20the%20Goblin%20King.mp3",
+  "sha256": "f8a30fac2528bb0a630cd2d7500daf10b64860ec7e91823390cc6e1cb545175a",
+  "size_bytes": 8258790,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/skye-cuillin",
+  "kind": "music",
+  "title": "Skye Cuillin",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "exploration",
+   "calme",
+   "repos"
+  ],
+  "style": "celtique",
+  "duration_seconds": 193,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Skye Cuillin\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Skye Cuillin », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100346",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Skye%20Cuillin.mp3",
+  "sha256": "9edd236cfe08d0a339f2e6e096689d2940ae633a05855dd106cc2eba295dd367",
+  "size_bytes": 7861123,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/five-armies",
+  "kind": "music",
+  "title": "Five Armies",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "epique",
+  "duration_seconds": 156,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Five Armies\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Five Armies », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3",
+  "sha256": "f56746c90756db04675a80ebd29e22253177a6fcc16f56602da62af9eae8d733",
+  "size_bytes": 6235982,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/crossing-the-chasm",
+  "kind": "music",
+  "title": "Crossing the Chasm",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat",
+   "tension"
+  ],
+  "style": "epique",
+  "duration_seconds": 197,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Crossing the Chasm\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Crossing the Chasm », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700026",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Crossing%20the%20Chasm.mp3",
+  "sha256": "f11f2a010704e404531f1cfb7549152dc58f62cae556eaec1f066eac3588f8c2",
+  "size_bytes": 6301717,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/heroic-age",
+  "kind": "music",
+  "title": "Heroic Age",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat",
+   "victoire"
+  ],
+  "style": "epique",
+  "duration_seconds": 97,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Heroic Age\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Heroic Age », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100848",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Heroic%20Age.mp3",
+  "sha256": "d0bbd367ab8c6d744e18f317df12de67e1b40f8b5d1c3812d7025eec9e9a0e7b",
+  "size_bytes": 3902611,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/darkest-child",
+  "kind": "music",
+  "title": "Darkest Child",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "tension"
+  ],
+  "style": "sombre",
+  "duration_seconds": 239,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Darkest Child\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Darkest Child », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100783",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Darkest%20Child.mp3",
+  "sha256": "7591bd67ba227c2a3ffd97a6751c66e0b56d543ba91a6a2699a765191c880518",
+  "size_bytes": 9551329,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/lost-frontier",
+  "kind": "music",
+  "title": "Lost Frontier",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "tension",
+   "mystere"
+  ],
+  "style": "sombre",
+  "duration_seconds": 265,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Lost Frontier\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Lost Frontier », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300039",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lost%20Frontier.mp3",
+  "sha256": "aa26ceb895a64387c5ba8565c4a23045caf10725c1dacb7a17b5d3d28240991c",
+  "size_bytes": 10599561,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/ossuary-6-air",
+  "kind": "music",
+  "title": "Ossuary 6 - Air",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "mystere",
+   "tension"
+  ],
+  "style": "sombre",
+  "duration_seconds": 250,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Ossuary 6 - Air\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Ossuary 6 - Air », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500048",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ossuary%206%20-%20Air.mp3",
+  "sha256": "bf57ba7ee56b357dbd8677b41475a2fbe01d282114bc3c64e6deea2b52717fac",
+  "size_bytes": 8004526,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/long-road-ahead",
+  "kind": "music",
+  "title": "Long Road Ahead",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "victoire"
+  ],
+  "style": "epique",
+  "duration_seconds": 146,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Long Road Ahead\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Long Road Ahead », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100588",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Long%20Road%20Ahead.mp3",
+  "sha256": "91997574f6b18918a6e93e543c42b047ae7179d2643b2a4d706e5338ad75eef7",
+  "size_bytes": 5847166,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/master-of-the-feast",
+  "kind": "music",
+  "title": "Master of the Feast",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "taverne",
+   "victoire"
+  ],
+  "style": "medieval",
+  "duration_seconds": 228,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Master of the Feast\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Master of the Feast », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400019",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Master%20of%20the%20Feast.mp3",
+  "sha256": "7d8c1e5ebfd4c842718fa7c6bd81e8804cd0e743fe1496936f526dd514e65409",
+  "size_bytes": 7306499,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/folk-round",
+  "kind": "music",
+  "title": "Folk Round",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "repos",
+   "calme"
+  ],
+  "style": "medieval",
+  "duration_seconds": 184,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Folk Round\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Folk Round », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100357",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Folk%20Round.mp3",
+  "sha256": "b4e6aa7d67bb05a269b6f916662355358b6e849d29b81f5185f211a31fdb8051",
+  "size_bytes": 7472358,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/tavern-chatter",
+  "kind": "sfx",
+  "title": "Background chatter tavern",
+  "author": "dazzamoo",
+  "ambiances": [
+   "taverne"
+  ],
+  "style": "medieval",
+  "duration_seconds": 66,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Background chatter tavern\" by dazzamoo (freesound.org), CC0 1.0",
+   "fr": "« Background chatter tavern » par dazzamoo (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/dazzamoo/sounds/651364/",
+  "download_url": "https://cdn.freesound.org/previews/651/651364_4219647-hq.mp3",
+  "sha256": "0c3353760c564d263851b7f0c71cc4d1db73497bb55063a9431be004ad5be0cb",
+  "size_bytes": 1487405,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/medieval-village",
+  "kind": "sfx",
+  "title": "Medieval village atmosphere",
+  "author": "ramonmineiro",
+  "ambiances": [
+   "exploration",
+   "calme"
+  ],
+  "style": "medieval",
+  "duration_seconds": 40,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Medieval village atmosphere\" by ramonmineiro (freesound.org), CC0 1.0",
+   "fr": "« Medieval village atmosphere » par ramonmineiro (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/ramonmineiro/sounds/578072/",
+  "download_url": "https://cdn.freesound.org/previews/578/578072_5020041-hq.mp3",
+  "sha256": "0eaf865628b785533f34d0bed963df54b55dfe33d19cb4ddf8c80b252dc76d68",
+  "size_bytes": 976224,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/forest-spring-afternoon",
+  "kind": "sfx",
+  "title": "Forest spring afternoon",
+  "author": "bajko",
+  "ambiances": [
+   "exploration",
+   "calme",
+   "repos"
+  ],
+  "style": "nature",
+  "duration_seconds": 137,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Forest spring afternoon\" by bajko (freesound.org), CC0 1.0",
+   "fr": "« Forest spring afternoon » par bajko (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/bajko/sounds/385280/",
+  "download_url": "https://cdn.freesound.org/previews/385/385280_2341984-hq.mp3",
+  "sha256": "08a3514a9a36b96173cb831cf8602ffa7eb9553c564cd48e96ac56552a175d38",
+  "size_bytes": 3132192,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/cave-dripping",
+  "kind": "sfx",
+  "title": "Water dripping in cave",
+  "author": "Sclolex",
+  "ambiances": [
+   "mystere",
+   "exploration"
+  ],
+  "style": "nature",
+  "duration_seconds": 90,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Water dripping in cave\" by Sclolex (freesound.org), CC0 1.0",
+   "fr": "« Water dripping in cave » par Sclolex (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/Sclolex/sounds/177958/",
+  "download_url": "https://cdn.freesound.org/previews/177/177958_985466-hq.mp3",
+  "sha256": "22f25fcc66c6cb66af9e1583f4891911654425ca6cfea7b96285aa39dde99f40",
+  "size_bytes": 2078208,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/rain-and-thunder",
+  "kind": "sfx",
+  "title": "Rain and thunder 4",
+  "author": "FlatHill",
+  "ambiances": [
+   "tension"
+  ],
+  "style": "nature",
+  "duration_seconds": 33,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Rain and thunder 4\" by FlatHill (freesound.org), CC0 1.0",
+   "fr": "« Rain and thunder 4 » par FlatHill (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/FlatHill/sounds/237729/",
+  "download_url": "https://cdn.freesound.org/previews/237/237729_3839718-hq.mp3",
+  "sha256": "3f0af2417062d04387edf608dd9343e092c2df4c7d561e16a6f681148d10d9b8",
+  "size_bytes": 770393,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/bonfire",
+  "kind": "sfx",
+  "title": "Bonfire",
+  "author": "forfie",
+  "ambiances": [
+   "repos"
+  ],
+  "style": "nature",
+  "duration_seconds": 36,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Bonfire\" by forfie (freesound.org), CC0 1.0",
+   "fr": "« Bonfire » par forfie (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/forfie/sounds/364992/",
+  "download_url": "https://cdn.freesound.org/previews/364/364992_4351264-hq.mp3",
+  "sha256": "ed733cc2101f0c25f00b6fe172fa323bda6da95f83a9eba44f7a53d4b0b153d2",
+  "size_bytes": 948672,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/graveyard-wind",
+  "kind": "sfx",
+  "title": "Graveyard at night, howling wind",
+  "author": "mistersherlock",
+  "ambiances": [
+   "mystere",
+   "tension"
+  ],
+  "style": "sombre",
+  "duration_seconds": 50,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Graveyard at night, howling wind\" by mistersherlock (freesound.org), CC0 1.0",
+   "fr": "« Graveyard at night, howling wind » par mistersherlock (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/mistersherlock/sounds/159509/",
+  "download_url": "https://cdn.freesound.org/previews/159/159509_2720985-hq.mp3",
+  "sha256": "78245dc03ef373d197661daf038e6c83c51a126e2b3d401db2cbd9de8b1fdcf1",
+  "size_bytes": 1079770,
+  "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/sword-against-sword",
+  "kind": "sfx",
+  "title": "Sword against sword",
+  "author": "Fenodyrie",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 79,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Sword against sword\" by Fenodyrie (freesound.org), CC0 1.0",
+   "fr": "« Sword against sword » par Fenodyrie (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/Fenodyrie/sounds/568790/",
+  "download_url": "https://cdn.freesound.org/previews/568/568790_6371307-hq.mp3",
+  "sha256": "ccf982cbc3840ba1e685941b9f6553c4d0faf054bac2d82329cc2c6e3bbc5b29",
+  "size_bytes": 1808064,
+  "verified_on": "2026-12-03"
+ }
+]

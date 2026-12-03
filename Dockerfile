@@ -5,11 +5,19 @@ COPY pyproject.toml README.md ./
 COPY rpg_media ./rpg_media
 RUN python -m pip wheel --wheel-dir /wheels .
 
+# Bibliothèque libre de droits (docs/library.md) : téléchargée et vérifiée par sha256 dans sa propre étape, gardée en
+# cache tant que le manifeste ne change pas.
+FROM python:3.10-slim AS library
+COPY rpg_media/library/library.json rpg_media/library/fetch.py /library-src/
+RUN python /library-src/fetch.py /library-src/library.json /library
+
 FROM python:3.10-slim AS runtime
 ARG RPG_UID=10001
 ARG RPG_GID=10001
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
-    MEDIA_DATA_DIR=/var/media MEDIA_DATABASE_URL=sqlite:////var/media/media.sqlite
+    MEDIA_DATA_DIR=/var/media MEDIA_DATABASE_URL=sqlite:////var/media/media.sqlite \
+    MEDIA_LIBRARY_DIR=/opt/rpg-media/library
+COPY --from=library /library /opt/rpg-media/library
 COPY --from=builder /wheels /wheels
 # rpg-kit: vendored wheel pinned by sha256, installed by exact path (never resolved by name).
 COPY vendor/rpg_kit-0.1.1-py3-none-any.whl /vendor/

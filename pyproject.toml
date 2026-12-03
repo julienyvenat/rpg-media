@@ -32,5 +32,8 @@ rpg-media = "rpg_media.cli:main"
 [tool.setuptools.packages.find]
 include = ["rpg_media*"]
 
+[tool.setuptools.package-data]
+"rpg_media.library" = ["library.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

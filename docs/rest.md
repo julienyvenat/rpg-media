@@ -62,6 +62,10 @@ Cartes d'univers déléguées (CDC « Créer un univers par chat », lot 6) : se
 campagne ; hub vérifié en direct, quotas, budget et modèle approuvé comme pour
 toute génération. Une demande identique retrouve le même job.
 
+Bibliothèque libre de droits du pupitre d'ambiance : `GET /api/v1/library` et
+`GET /api/v1/library/tracks/{slug}/audio` (`media:read`, sans campagne), voir
+[library](library.md).
+
 ## Exécution et configuration
 
 Le lifespan démarre un worker exclusif et le ferme proprement. Budget global

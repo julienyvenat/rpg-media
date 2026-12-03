@@ -28,6 +28,9 @@ La préparation du scénario (Studio, hors campagne : scope de service `media:pr
 (catalogue de l'opérateur, Freesound, avec licence et attribution) : [préparation](docs/preparation.md).
 Voix et portraits des PNJ sur le PC GTX 1080 dédié (`local-speech`, `local-image`, coût 0, repli OpenAI / OpenRouter) :
 [fournisseur local GPU](docs/local-gpu.md).
+Bibliothèque libre de droits du pupitre d'ambiance (musiques et bruitages par ambiance et style, licence vérifiée
+piste par piste, embarquée dans l'image ; hors Docker : `rpg-media library fetch`) : [bibliothèque](docs/library.md) ;
+Deezer et Music Assistant : [vérification des sources](docs/verification-sources.md).
 
 ## Installation
 

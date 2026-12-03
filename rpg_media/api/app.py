@@ -25,6 +25,7 @@ from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
 from rpg_media.providers.registry import configured_providers
 from .ambiance import register_ambiance
+from .library import register_library
 from .media import asset_view, register_routes
 from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
 from .views import AssetView
@@ -188,5 +189,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
 
     register_routes(app,queue,store)
     register_ambiance(app,queue,sound_presets_from_env(os.environ))
+    register_library(app, os.environ.get("MEDIA_LIBRARY_MANIFEST"),
+                     os.environ.get("MEDIA_LIBRARY_DIR", str(settings.data_dir / "library")))
     app.router.routes.append(Route("/mcp", endpoint=mcp_app, methods=["GET", "POST", "DELETE"]))
     return app
