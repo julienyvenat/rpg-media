@@ -32,7 +32,7 @@ def test_known_charge_on_incomplete_voice_receipt_is_accounted(personal_queue):
             return httpx.Response(200, content=b'not audio', headers={'content-type':'audio/mpeg','x-generation-id':'gen-error'})
         return httpx.Response(200, json={'data':{'id':'gen-error','model':'paid/voice','finish_reason':'error','total_cost':'0.4'}})
     q.personal_transport = httpx.MockTransport(handler)
-    profile = run(q.save_personal(PersonalInput(kind='speech',model='paid/voice',api_key='private-key',budget_usd='1'),principal()))
+    profile = run(q.save_personal(PersonalInput(kind='speech',model='paid/voice',budget_usd='1'),principal()))
     job = run(q.submit(Generation(provider='openrouter-speech',personal_model_id=profile['id'],campaign_ref='campaign/alpha',speech={'text':'Bonjour'}),principal()))
     run(q.run_one())
     with Session(q.store.engine) as session:
@@ -142,7 +142,7 @@ def test_two_model_origins_image_and_voice_via_personal_openrouter(personal_queu
     q.personal_transport = httpx.MockTransport(handler)
     actual_models = []
     for model,kind in models.items():
-        profile = run(q.save_personal(PersonalInput(kind=kind,model=model,api_key='fictional-private-key',budget_usd='1'),principal()))
+        profile = run(q.save_personal(PersonalInput(kind=kind,model=model,budget_usd='1'),principal()))
         request = Generation(provider='openrouter-' + kind, personal_model_id=profile['id'],campaign_ref='campaign/alpha',
             **({'image':{'type':'portrait','prompt':'Dragon','width':64,'height':64}} if kind=='image' else {'speech':{'text':'Bonjour…\n  texte exact'}}))
         job = run(q.submit(request,principal()))
@@ -168,7 +168,7 @@ def test_pending_voice_receipt_preserves_reservation_even_observed_cost(personal
             return httpx.Response(200,content=b'pending audio',headers={'content-type':'audio/mpeg','x-generation-id':'gen-pending'})
         return httpx.Response(200,json={'data':{'id':'gen-pending','model':'paid/pending','finish_reason':None,'total_cost':'0.1'}})
     q.personal_transport = httpx.MockTransport(handler)
-    profile = run(q.save_personal(PersonalInput(kind='speech',model='paid/pending',api_key='private-key',budget_usd='1'),principal()))
+    profile = run(q.save_personal(PersonalInput(kind='speech',model='paid/pending',budget_usd='1'),principal()))
     job = run(q.submit(Generation(provider='openrouter-speech',personal_model_id=profile['id'],campaign_ref='campaign/alpha',speech={'text':'Bonjour'}),principal()))
     run(q.run_one())
     with Session(q.store.engine) as session:

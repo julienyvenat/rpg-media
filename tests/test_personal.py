@@ -55,12 +55,22 @@ def personal_queue(tmp_path, monkeypatch):
                 'usage':{} if queue.unknown else {'cost':queue.price}})
         raise AssertionError(request.url)
     queue.personal_transport = httpx.MockTransport(handle)
+    # FIP-9 : la clé OpenRouter du membre vient du hub, chiffrée avec la clé maître partagée, jamais saisie ici.
+    hub_cipher = credential_cipher()
+    queue.hub_calls, queue.hub_missing = [], set()
+
+    async def hub_key(owner_sub):
+        queue.hub_calls.append(owner_sub)
+        if owner_sub in queue.hub_missing:
+            raise JobError('personal_key_missing')
+        return hub_cipher.encrypt(b'fictional-private-key').decode()
+    queue.hub_key = hub_key
     yield queue
     store.close()
 
 
 def create(queue, budget='1'):
-    return run(queue.save_personal(PersonalInput(kind='image', model='paid/image',api_key='fictional-private-key',budget_usd=budget),principal()))
+    return run(queue.save_personal(PersonalInput(kind='image', model='paid/image',budget_usd=budget),principal()))
 
 
 def generation(profile, prompt='Dragon'):
@@ -103,7 +113,7 @@ def test_revocation_before_worker_and_rotation_cache(personal_queue):
     assert not any(method=='POST' for method,path in q.calls)
     with Session(q.store.engine) as session:
         assert session.get(PersonalReservation,job.id).status=='settled'
-    updated=run(q.save_personal(PersonalInput(kind='image',model='paid/image',api_key='fictional-private-key',budget_usd='1'),principal(),profile['id']))
+    updated=run(q.save_personal(PersonalInput(kind='image',model='paid/image',budget_usd='1'),principal(),profile['id']))
     assert updated['version']==3
     assert run(q.submit(generation(updated),principal())).id!=job.id
 
@@ -188,7 +198,7 @@ def test_paid_speech_segments_receipt_and_revoke_before_post(personal_queue):
             return httpx.Response(200,json={'data':{'id':'receipt-1','model':'paid/speech','total_cost':'0.1'}})
         raise AssertionError(request.url)
     q.personal_transport=httpx.MockTransport(handle)
-    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',api_key='fictional-private-key',budget_usd='1'),principal()))
+    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',budget_usd='1'),principal()))
     request=Generation(provider='openrouter-speech',personal_model_id=profile['id'],campaign_ref='campaign/alpha',
         speech={'text':'Bonjour. '*600})
     job=run(q.submit(request,principal()));run(q.run_one())
@@ -212,7 +222,10 @@ def test_personal_rest_mcp_equivalence_and_write_only_schema(rest,personal_queue
     queue=client.app.state.queue
     queue.cipher=personal_queue.cipher
     queue.personal_transport=personal_queue.personal_transport
-    body={'kind':'image','model':'paid/image','api_key':'fictional-private-key','budget_usd':'1'}
+    queue.hub_key=personal_queue.hub_key
+    body={'kind':'image','model':'paid/image','budget_usd':'1'}
+    assert client.post('/api/v1/personal-models',json={**body,'api_key':'fictional-private-key'},
+                       headers=headers(key,scope='media:generate')).status_code==422  # plus de saisie séparée
     auth=headers(key,scope='media:generate')
     read_auth=headers(key)
     response=client.post('/api/v1/personal-models',json=body,headers=auth)
@@ -221,7 +234,7 @@ def test_personal_rest_mcp_equivalence_and_write_only_schema(rest,personal_queue
     assert 'fictional' not in response.text
     assert 'api_key' not in response.json()
     schema=client.get('/api/openapi.json').json()['components']['schemas']['PersonalInput']
-    assert schema['properties']['api_key']['writeOnly'] is True
+    assert 'api_key' not in schema['properties']
     result=tool(client,'list_personal_models',{},read_auth)
     assert result['structuredContent']==client.get('/api/v1/personal-models',headers=read_auth).json()
     assert tool(client,'delete_personal_model',{'ident':ident},auth)['structuredContent']=={'id':ident,'active':False}
@@ -317,7 +330,7 @@ def test_paid_voice_failure_preserves_known_cost_and_reservation(personal_queue,
             'total_cost':None if failure=='unknown_second_receipt' and posts==2 else '0.4' if failure=='finish_error' else '0.1',
             'finish_reason':'error' if failure=='finish_error' else 'stop'}})
     q.personal_transport=httpx.MockTransport(handle)
-    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',api_key='fictional-private-key',budget_usd='1'),principal()))
+    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',budget_usd='1'),principal()))
     profile_id=profile['id']
     job=run(q.submit(Generation(provider='openrouter-speech',personal_model_id=profile_id,campaign_ref='campaign/alpha',
         speech={'text':'Bonjour. '*600}),principal()))
@@ -484,7 +497,7 @@ def test_pending_receipt_retains_reservation_and_private_observation(personal_qu
         return httpx.Response(200,json={'data':{'id':f'receipt-{posts}','model':'paid/speech',
             'total_cost':'0.2' if terminal else '0.1','finish_reason':'stop' if terminal else None}})
     q.personal_transport=httpx.MockTransport(handle)
-    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',api_key='fictional-private-key',budget_usd='1'),principal()))
+    profile=run(q.save_personal(PersonalInput(kind='speech',model='paid/speech',budget_usd='1'),principal()))
     request=Generation(provider='openrouter-speech',personal_model_id=profile['id'],campaign_ref='campaign/alpha',
         speech={'text':'Bonjour. '*600 if first_final else 'Bonjour.'})
     job=run(q.submit(request,principal()));run(q.run_one())
