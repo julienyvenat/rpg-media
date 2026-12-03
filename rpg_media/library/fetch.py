@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import urllib.request
@@ -37,6 +38,8 @@ def fetch(manifest, directory, *, open_url=None) -> list[str]:
     directory.mkdir(parents=True, exist_ok=True)
     fetched = []
     for item in json.loads(Path(manifest).read_text(encoding="utf-8")):
+        if not re.fullmatch(r"track/[a-z0-9]+(-[a-z0-9]+)*", item["id"]):
+            raise FetchError(f"invalid track id: {item['id']!r}")
         target = directory / (item["id"].split("/", 1)[1] + ".mp3")
         if target.is_file() and not target.is_symlink() and matches(target.read_bytes(), item):
             continue
@@ -44,9 +47,14 @@ def fetch(manifest, directory, *, open_url=None) -> list[str]:
         if not matches(content, item):
             raise FetchError(f"{item['id']}: content differs from the verified manifest")
         handle, temporary = tempfile.mkstemp(dir=directory, suffix=".part")
-        with os.fdopen(handle, "wb") as output:
-            output.write(content)
-        os.replace(temporary, target)
+        try:
+            with os.fdopen(handle, "wb") as output:
+                output.write(content)
+            os.chmod(temporary, 0o644)  # mkstemp crée en 0600 : le service ne tourne pas sous l'utilisateur du build
+            os.replace(temporary, target)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
         fetched.append(item["id"])
     return fetched
 

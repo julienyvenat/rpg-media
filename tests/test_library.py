@@ -2,6 +2,7 @@
 from dataclasses import replace
 import hashlib
 import json
+import stat
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -30,7 +31,7 @@ def test_packaged_library_has_a_music_track_for_every_ambiance():
     # §13 : sans l'infrastructure de Julien et sans Deezer, la partie a du son.
     library = load_library()
     for ambiance in AMBIANCES:
-        assert library.tracks(ambiance=ambiance, kind="music"), ambiance
+        assert len(library.tracks(ambiance=ambiance, kind="music")) >= 2, ambiance
     assert {t.style for t in library.tracks()} <= set(STYLES)
     assert len({t.id for t in library.tracks()}) == len(library.tracks())
 
@@ -84,6 +85,8 @@ def test_fetch_downloads_checks_sha256_and_skips_present_files(tmp_path):
     get = opener({"https://cdn.freesound.org/a.mp3": b"abc"})
     assert fetch(path, target, open_url=get) == ["track/essai"]
     assert (target / "essai.mp3").read_bytes() == b"abc"
+    # L'image Docker copie les fichiers de root : le service (utilisateur rpg) doit pouvoir les lire.
+    assert stat.S_IMODE((target / "essai.mp3").stat().st_mode) == 0o644
     assert fetch(path, target, open_url=get) == [] and len(get.calls) == 1
 
 
@@ -92,6 +95,23 @@ def test_fetch_refuses_a_file_whose_content_changed(tmp_path):
     target = tmp_path / "library"
     with pytest.raises(FetchError, match="track/essai"):
         fetch(path, target, open_url=opener({"https://cdn.freesound.org/a.mp3": b"autre"}))
+    assert not list(target.iterdir())
+
+
+def test_fetch_refuses_an_identifier_that_leaves_the_directory(tmp_path):
+    path = manifest(tmp_path, track(id="track/../evasion", content=b"abc"))
+    with pytest.raises(FetchError, match="invalid track id"):
+        fetch(path, tmp_path / "library", open_url=opener({"https://cdn.freesound.org/a.mp3": b"abc"}))
+    assert not (tmp_path / "evasion.mp3").exists()
+
+
+def test_fetch_leaves_no_partial_file_when_writing_fails(tmp_path, monkeypatch):
+    from rpg_media.library import fetch as module
+    monkeypatch.setattr(module.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disque plein")))
+    target = tmp_path / "library"
+    with pytest.raises(OSError):
+        fetch(manifest(tmp_path, track(content=b"abc")), target,
+              open_url=opener({"https://cdn.freesound.org/a.mp3": b"abc"}))
     assert not list(target.iterdir())
 
 

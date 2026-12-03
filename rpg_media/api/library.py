@@ -5,6 +5,7 @@ Manifeste : `MEDIA_LIBRARY_MANIFEST` (celui du paquet par défaut) ; fichiers : 
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -26,7 +27,8 @@ def register_library(app, manifest, directory):
 
     def available(item: Track):
         path = directory / item.filename
-        return path.is_file() and not path.is_symlink() and path.stat().st_size == item.size_bytes
+        return path.is_file() and not path.is_symlink() and path.stat().st_size == item.size_bytes \
+            and os.access(path, os.R_OK)
 
     def view(item: Track):
         data = item.model_dump(mode="json", exclude={"sha256", "download_url", "size_bytes"})
