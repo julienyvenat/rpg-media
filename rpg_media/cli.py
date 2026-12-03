@@ -10,7 +10,32 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     sub.add_parser("mcp", help="servir les outils MCP en stdio")
+    export = sub.add_parser("export-provider-keys", help="rechiffrer les clés OpenRouter de rpg-media pour le hub (migration)")
+    export.add_argument("file", help="fichier JSON créé en 0600, jamais écrasé, pour « rpg-hub import-provider-keys »")
+    export.add_argument("--old-key-file", required=True, help="ancienne clé Fernet de rpg-media")
+    sub.add_parser("purge-local-keys", help="effacer les anciennes clés chiffrées de rpg-media, après l'import dans le hub")
     args = parser.parse_args(argv)
+
+    if args.cmd in ("export-provider-keys", "purge-local-keys"):
+        from rpg_media.config import Settings
+        from rpg_media.core.personal import credential_cipher, export_provider_keys, purge_local_keys
+        from rpg_media.core.storage import AssetStore
+        store = AssetStore(Settings.from_env())
+        try:
+            if args.cmd == "purge-local-keys":
+                print(f"Purged: {purge_local_keys(store.engine)}")
+                return 0
+            old, new = credential_cipher(args.old_key_file), credential_cipher()
+            if old is None or new is None:
+                raise SystemExit("Export failed: old key file or MEDIA_CREDENTIAL_KEY_FILE (hub master key) unusable")
+            try:
+                report = export_provider_keys(store.engine, old, new, args.file)
+            except Exception as error:  # jamais une clé : seulement le type d'erreur (InvalidToken = mauvaise ancienne clé)
+                raise SystemExit("Export failed: " + type(error).__name__) from None
+            print("Exported: {exported}, conflicts (two different keys, to re-enter in the hub): {conflicts}".format(**report))
+        finally:
+            store.close()
+        return 0
 
     if args.cmd == "serve":
         import uvicorn

@@ -2,6 +2,9 @@
 
 Hub credentials: with ``secret_file`` media obtains and renews its own service tokens (``service_token.py``); otherwise
 it reads a deployment-managed machine token file (development/tests). The secret wins when both are given."""
+import inspect
+
+import httpx
 from rpg_kit.hub import AsyncHubClient, HubUnavailable
 from rpg_kit.secrets import read_token_file
 
@@ -33,6 +36,7 @@ class HubMembership:
         except ValueError:
             raise ValueError("Invalid hub origin") from None
         self._token_file = token_file
+        self._transport = transport
         if secret_file:
             self.provider = ServiceTokenProvider(self.client.origin, secret_file, transport=transport)
 
@@ -55,3 +59,27 @@ class HubMembership:
         if not membership.active:
             return None
         return membership.role if campaign else "active"
+
+    async def member_key(self, owner_sub):
+        """FIP-9, FIP-24 : texte chiffré de la clé OpenRouter que le membre a choisie pour ses images et voix, lu dans le
+        hub au moment de l'usage (clé supprimée ou plus choisie : ``personal_key_missing``). Jamais la clé en clair."""
+        try:
+            token = self._token()
+            if inspect.isawaitable(token):
+                token = await token
+            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                                         transport=self._transport) as client:
+                response = await client.post(self.client.origin + '/api/v1/ai-providers/credential',
+                                             json={'user_id': owner_sub, 'kind': 'openrouter', 'purpose': 'media'},
+                                             headers={'Authorization': 'Bearer ' + token})
+            if response.status_code in (403, 404):
+                raise JobError('personal_key_missing')
+            response.raise_for_status()
+            ciphertext = response.json().get('ciphertext')
+        except JobError:
+            raise
+        except Exception:
+            raise JobError('hub_unavailable') from None
+        if not isinstance(ciphertext, str) or not ciphertext:
+            raise JobError('hub_unavailable')
+        return ciphertext

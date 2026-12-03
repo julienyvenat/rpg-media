@@ -155,6 +155,8 @@ class JobQueue:
         self.styles = styles or StyleCatalog()
         self.voices = voices or VoiceCatalog()
         self.cipher = credential_cipher()
+        # FIP-9 : texte chiffré de la clé OpenRouter d'un membre, lu dans le hub (None : option personnelle indisponible).
+        self.hub_key = getattr(membership, 'member_key', None)
         self.personal_transport = None
         self.task = None
         self.lock_file = None
@@ -181,9 +183,18 @@ class JobQueue:
             profiles = session.exec(select(PersonalModel).where(PersonalModel.owner_sub == principal['sub'])).all()
             return {'items': [personal_view(profile) for profile in profiles]}
 
-    def personal_factory(self, profile, *, remaining_budget_usd=None):
+    async def member_key(self, owner_sub):
+        """La clé du membre, déchiffrée au moment de l'appel avec la clé maître partagée ; jamais stockée ici."""
+        if self.hub_key is None:
+            raise JobError('personal_credential_unavailable')
+        ciphertext = await self.hub_key(owner_sub)
         try:
-            key = self.cipher.decrypt(profile.ciphertext.encode()).decode()
+            return self.cipher.decrypt(ciphertext.encode()).decode()
+        except Exception:
+            raise JobError('personal_credential_unavailable') from None
+
+    def personal_factory(self, profile, key, *, remaining_budget_usd=None):
+        try:
             if profile.kind == 'image':
                 provider = PersonalImageProvider(api_key=key, model=profile.model, transport=self.personal_transport,
                                                   max_bytes=self.store.settings.max_asset_bytes)
@@ -213,7 +224,7 @@ class JobQueue:
             available = min(available, remaining_budget_usd)
         if available <= 0:
             raise JobError('personal_budget_exceeded')
-        provider = self.personal_factory(profile, remaining_budget_usd=available)
+        provider = self.personal_factory(profile, await self.member_key(profile.owner_sub), remaining_budget_usd=available)
         await provider.validate_model()
         # Speech validate_model checks the native key cap itself.
         if profile.kind == 'image':
@@ -230,14 +241,15 @@ class JobQueue:
                 existing = session.get(PersonalModel, ident)
                 if not existing or existing.owner_sub != principal['sub']:
                     raise JobError('forbidden')
-        if any(hmac.compare_digest(body.api_key.get_secret_value(), value) for value in (os.environ.get('OPENROUTER_API_KEY', ''),) if value):
+        key = await self.member_key(principal['sub'])
+        if any(hmac.compare_digest(key, value) for value in (os.environ.get('OPENROUTER_API_KEY', ''),) if value):
             raise JobError('operator_key_forbidden')
-        profile = PersonalModel(owner_sub=principal['sub'], kind=body.kind, model=body.model,
-            ciphertext=self.cipher.encrypt(body.api_key.get_secret_value().encode()).decode(), budget_usd=str(body.budget_usd))
+        profile = PersonalModel(owner_sub=principal['sub'], kind=body.kind, model=body.model, ciphertext='',
+                                budget_usd=str(body.budget_usd))
         available = body.budget_usd-spent
         if available <= 0:
             raise JobError("personal_budget_exceeded")
-        provider = self.personal_factory(profile, remaining_budget_usd=available)
+        provider = self.personal_factory(profile, key, remaining_budget_usd=available)
         await provider.validate_model()
         if profile.kind == 'image':
             await validate_personal_key(provider)
