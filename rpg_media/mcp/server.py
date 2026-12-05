@@ -18,7 +18,7 @@ from rpg_media.api.media import ImageGeneration, SoundGeneration, SpeechGenerati
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.visibility import VisibilityChange
-from rpg_media.core.observability import LOGGER
+from rpg_media.core.observability import CONTEXT, LOGGER, begin, current_request_id
 from rpg_media.providers.images import ProviderError
 
 TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
@@ -31,7 +31,7 @@ async def normalize_tool_errors(ctx,call_next):
         # SDK argument validation happens before the tool body.
         name=(ctx.params or {}).get('name')
         request=ctx.request
-        ident=getattr(request.state,'request_id',None) if request is not None else None
+        ident=current_request_id() or (getattr(request.state,'request_id',None) if request is not None else None)
         ident=ident or str(uuid4())
         code='validation_error' if name in TOOLS else 'not_found'
         payload={'error':{'code':code,'message':'Request failed','details':[]},'request_id':ident}
@@ -84,9 +84,9 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
 
     async def invoke(ctx,tool,operation):
         request=http_request(ctx)
-        request_id=getattr(request.state,'request_id',None) if request is not None else None
-        if request_id is None:
-            request_id=str(uuid4())
+        request_id=current_request_id()
+        # stdio (or a context not carried into the SDK task): each tool invocation opens its own action context.
+        context_token=None if request_id else begin(request_id:=getattr(getattr(request,'state',None),'request_id',None) or str(uuid4()))
         started=perf_counter()
         code='ok'
         try:
@@ -108,6 +108,8 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
         finally:
             LOGGER.info('MCP invocation completed',extra={'event':'mcp_tool','request_id':request_id,'tool':tool,
                         'status':code,'duration_ms':round((perf_counter()-started)*1000,3)})
+            if context_token is not None:
+                CONTEXT.reset(context_token)
 
     @server.tool(description='Vérifier le service et sa version ; outil public, aucun média privé.')
     async def service_info(ctx:Context) -> CallToolResult:

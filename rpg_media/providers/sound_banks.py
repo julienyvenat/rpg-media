@@ -33,7 +33,7 @@ import wave
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .images import ProviderError
+from .images import THIRD_PARTY, ProviderError
 
 MAX_CATALOG_BYTES = 1024 * 1024
 MAX_CATALOG_ENTRIES = 5000
@@ -226,7 +226,8 @@ class FreesoundBank(SoundBank):
             async with httpx.AsyncClient(transport=self.transport, timeout=15, follow_redirects=False,
                                          trust_env=False) as client:
                 # The key goes in the Authorization header, never in a URL that could be logged.
-                response = await client.get(self.SEARCH, params=params, headers={"Authorization": "Token " + self.api_key})
+                response = await client.get(self.SEARCH, params=params, headers={"Authorization": "Token " + self.api_key},
+                                          extensions=THIRD_PARTY)
                 if response.status_code in (401, 403):
                     raise ProviderError("provider_unauthorized")
                 if response.status_code == 429:
@@ -257,7 +258,7 @@ class FreesoundBank(SoundBank):
         raise ProviderError("sound_not_found")
 
     async def download(self, client, url):
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", url, extensions=THIRD_PARTY) as response:
             if response.status_code != 200:
                 raise ProviderError("provider_unavailable")
             content = bytearray()

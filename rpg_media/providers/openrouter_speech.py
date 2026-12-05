@@ -9,7 +9,7 @@ import re
 
 import httpx
 
-from .images import ProviderError
+from .images import THIRD_PARTY, ProviderError
 from .speech import SpeechProvider, SpeechRequest, SpeechResult, validate_audio
 
 
@@ -96,7 +96,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
             raise ProviderError("provider_unavailable")
 
     async def _json(self, client, path, *, params=None, pending=False):
-        async with client.stream("GET", self.BASE + path, params=params) as response:
+        async with client.stream("GET", self.BASE + path, params=params, extensions=THIRD_PARTY) as response:
             if pending and response.status_code == 404:
                 return None
             self._status(response.status_code)
@@ -219,7 +219,7 @@ class OpenRouterSpeechProvider(SpeechProvider):
                 async with client.stream("POST", self.BASE + "/audio/speech", json={
                     "model": self.model, "input": request.text,
                     "voice": request.voice_id, "response_format": "mp3",
-                }) as response:
+                }, extensions=THIRD_PARTY) as response:
                     self._status(response.status_code)
                     mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
                     receipt_id = response.headers.get("x-generation-id", "")

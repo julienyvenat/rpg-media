@@ -15,7 +15,7 @@ from mutagen.mp3 import MP3
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from .images import ProviderError, omit_none
+from .images import THIRD_PARTY, ProviderError, omit_none
 
 
 def validate_audio(content, mime):
@@ -172,7 +172,8 @@ class OpenAISpeechProvider(SpeechProvider):
             async with httpx.AsyncClient(transport=self.transport,timeout=60,follow_redirects=False,trust_env=False) as client:
                 async with client.stream("POST","https://api.openai.com/v1/audio/speech",
                     headers={"Authorization":"Bearer "+self.api_key},
-                    json={"model":self.model,"input":request.text,"voice":request.voice_id,"response_format":request.format,"speed":1.0}) as response:
+                    json={"model":self.model,"input":request.text,"voice":request.voice_id,"response_format":request.format,"speed":1.0},
+                    extensions=THIRD_PARTY) as response:
                     if response.status_code in (401,403):
                         raise ProviderError("provider_unauthorized")
                     if response.status_code==429:

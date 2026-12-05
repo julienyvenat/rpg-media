@@ -8,6 +8,7 @@ from rpg_kit.identity import require_scope
 from rpg_kit.jwks import JwksCache
 
 from rpg_media.config import Settings
+from rpg_media.core.observability import bind
 
 
 class IdentityVerifier:
@@ -28,7 +29,9 @@ class IdentityVerifier:
             raise ValueError("Invalid JWKS URL") from None
 
     def verify(self, token: str) -> dict:
-        return self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-media")
+        claims = self.cache.verify(token, issuer=self.settings.issuer, audience="rpg-media")
+        bind(user_id=claims.get("sub"))
+        return claims
 
 
 def authenticated_principal(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))) -> dict:

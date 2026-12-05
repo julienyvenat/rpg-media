@@ -26,7 +26,7 @@ from .ambiance import register_ambiance
 from .media import asset_view, register_routes
 from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
 from .views import AssetView
-from rpg_media.core.observability import LOGGER, configure_logging
+from rpg_media.core.observability import CONTEXT, LOGGER, begin, configure_logging
 from rpg_media.core.storage import AssetStore
 
 
@@ -78,17 +78,21 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         except ValueError:
             request_id = str(uuid4())
         request.state.request_id = request_id
+        context_token = begin(request_id)
         start = perf_counter()
         try:
-            response = await call_next(request)
-        except Exception:
-            response = error(request, 500)
-        response.headers["X-Request-ID"] = request_id
-        if request.url.path.startswith(("/api/v1/", "/mcp")):
-            response.headers["Cache-Control"] = "no-store"
-        LOGGER.info("HTTP request completed", extra={"event":"http_request", "request_id":request_id,
-                    "method":request.method, "route":getattr(request.scope.get("route"),"path","unmatched"),
-                    "status":response.status_code, "duration_ms":round((perf_counter()-start)*1000,3)})
+            try:
+                response = await call_next(request)
+            except Exception:
+                response = error(request, 500)
+            response.headers["X-Request-ID"] = request_id
+            if request.url.path.startswith(("/api/v1/", "/mcp")):
+                response.headers["Cache-Control"] = "no-store"
+            LOGGER.info("HTTP request completed", extra={"event":"http_request", "request_id":request_id,
+                        "method":request.method, "route":getattr(request.scope.get("route"),"path","unmatched"),
+                        "status":response.status_code, "duration_ms":round((perf_counter()-start)*1000,3)})
+        finally:
+            CONTEXT.reset(context_token)
         return response
 
     @app.exception_handler(StarletteHTTPException)
