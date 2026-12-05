@@ -101,18 +101,15 @@ class Journal:
             self.seq += 1
             self.lines.append((self.seq, line))
 
-    def read(self, after: int, limit: int) -> dict:
+    def read(self, after: int, limit: int) -> str:
+        """Corps JSON de la réponse, assemblé par concaténation : aucune ligne n'est décodée ni réencodée (coût de la
+        collecte, CDC < 1 %). Chaque ligne stockée est un objet JSON non vide : `seq` y est inséré en tête."""
         with self.lock:
             oldest = self.lines[0][0] if self.lines else self.seq + 1
             rows = [row for row in self.lines if row[0] > after][:limit]
-        lines = []
-        for seq, line in rows:
-            try:
-                lines.append({**json.loads(line), "seq": seq})
-            except ValueError:
-                continue
-        return {"instance": INSTANCE, "next": rows[-1][0] if rows else after, "lost": max(0, oldest - after - 1),
-                "lines": lines}
+        lines = ",".join('{"seq":%d,%s' % (seq, line[1:]) for seq, line in rows)
+        return '{"instance":%s,"next":%d,"lost":%d,"lines":[%s]}' % (
+            json.dumps(INSTANCE), rows[-1][0] if rows else after, max(0, oldest - after - 1), lines)
 
 
 JOURNAL = Journal()

@@ -151,7 +151,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     # Le jeton est vérifié avant les paramètres : sans lui, la route répond 404 quoi qu'on envoie.
     @app.get("/healthz/journaux", include_in_schema=False, dependencies=[Depends(require_sante)])
     async def journaux(after: int = Query(0, ge=0), limit: int = Query(1000, ge=1, le=5000)):
-        return await asyncio.to_thread(JOURNAL.read, after, limit)
+        # Corps déjà sérialisé : ni modèle de réponse ni jsonable_encoder.
+        return Response(content=await asyncio.to_thread(JOURNAL.read, after, limit), media_type="application/json")
 
     async def asset_for(ident, principal):
         return await queue.visibility.get(ident, principal)

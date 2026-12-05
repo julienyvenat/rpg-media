@@ -277,7 +277,9 @@ def test_journaux_return_filtered_request_lines_after_a_seq(make):
                               headers={"X-Request-ID": request_id, "Authorization": "Bearer " + SENTINEL + "-jeton"})
         assert response.status_code == 401
         client.get("/healthz", headers=SANTE)
-        page = client.get(f"/healthz/journaux?after={after}", headers=SANTE).json()
+        raw = client.get(f"/healthz/journaux?after={after}", headers=SANTE)
+        page = json.loads(raw.text)  # corps assemblé par concaténation : du JSON valide, `seq` dans chaque ligne
+        assert raw.headers["content-type"] == "application/json" and all(type(line["seq"]) is int for line in page["lines"])
         again = client.get(f"/healthz/journaux?after={page['next']}", headers=SANTE).json()
         limited = client.get(f"/healthz/journaux?after={after}&limit=1", headers=SANTE).json()
     assert page["instance"] == start["instance"] and page["lost"] == 0
@@ -297,8 +299,9 @@ def test_journal_ring_counts_lost_lines_and_keeps_strings():
     journal = Journal(size=3)
     for index in range(5):
         journal.add(json.dumps({"event": "x", "n": index}))
-    page = journal.read(0, 10)
+    page = json.loads(journal.read(0, 10))
     assert [line["seq"] for line in page["lines"]] == [3, 4, 5] and page["lost"] == 2 and page["next"] == 5
-    assert journal.read(1, 10)["lost"] == 1 and journal.read(2, 10)["lost"] == 0
-    assert journal.read(5, 10) == {"instance": page["instance"], "next": 5, "lost": 0, "lines": []}
+    assert all(line["event"] == "x" and line["n"] == line["seq"] - 1 for line in page["lines"])
+    assert json.loads(journal.read(1, 10))["lost"] == 1 and json.loads(journal.read(2, 10))["lost"] == 0
+    assert json.loads(journal.read(5, 10)) == {"instance": page["instance"], "next": 5, "lost": 0, "lines": []}
     assert isinstance(journal.lines[0][1], str)
