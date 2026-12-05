@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import hmac
 import os
 from contextlib import asynccontextmanager
 from typing import Literal
 from time import perf_counter
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -26,7 +28,8 @@ from .ambiance import register_ambiance
 from .media import asset_view, register_routes
 from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
 from .views import AssetView
-from rpg_media.core.observability import CONTEXT, LOGGER, begin, configure_logging
+from rpg_media.core.observability import CONTEXT, JOURNAL, LOGGER, STARTED_AT, UNJOURNALED, begin, configure_logging
+from rpg_media.core.sante import Health
 from rpg_media.core.storage import AssetStore
 
 
@@ -64,6 +67,10 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     app.state.store = store
     app.state.identity = identity
     app.state.queue = queue
+    # Page santé (lot 1) : `metrics` et journaux seulement pour le collecteur, qui présente ce jeton.
+    sante_token = os.environ.get("RPG_SANTE_TOKEN", "")
+    version = os.environ.get("RPG_VERSION") or None
+    health = app.state.health = Health(store, queue.providers)
 
     def error(request, status, headers=None, reason=None):
         codes = {400:'bad_request',401:"unauthorized", 403:"forbidden", 404:"not_found",409:'conflict',413:'payload_too_large',
@@ -79,6 +86,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             request_id = str(uuid4())
         request.state.request_id = request_id
         context_token = begin(request_id)
+        quiet_token = UNJOURNALED.set(request.url.path.startswith("/healthz"))
         start = perf_counter()
         try:
             try:
@@ -92,6 +100,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
                         "method":request.method, "route":getattr(request.scope.get("route"),"path","unmatched"),
                         "status":response.status_code, "duration_ms":round((perf_counter()-start)*1000,3)})
         finally:
+            UNJOURNALED.reset(quiet_token)
             CONTEXT.reset(context_token)
         return response
 
@@ -122,9 +131,27 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         return error(request, 404 if exc.code == 'scene_not_found' else 409 if exc.code in ('scene_exists','too_many_scenes') else 422,
                      reason=exc.code)
 
+    def sante(request: Request) -> bool:
+        given = request.headers.get("X-Sante-Token", "")
+        return bool(sante_token) and hmac.compare_digest(given.encode(), sante_token.encode())
+
+    def require_sante(request: Request):
+        if not sante(request):
+            raise HTTPException(404)
+
     @app.get("/healthz", include_in_schema=False)
-    def healthz():
-        return {"status": "ok", "service": "rpg-media"}
+    async def healthz(request: Request):
+        dependencies = await health.dependencies()
+        body = {"status": "ok" if all(d["status"] == "ok" for d in dependencies.values()) else "degraded",
+                "service": "rpg-media", "version": version, "started_at": STARTED_AT, "dependencies": dependencies}
+        if sante(request):
+            body["metrics"] = await health.metrics()
+        return body
+
+    # Le jeton est vérifié avant les paramètres : sans lui, la route répond 404 quoi qu'on envoie.
+    @app.get("/healthz/journaux", include_in_schema=False, dependencies=[Depends(require_sante)])
+    async def journaux(after: int = Query(0, ge=0), limit: int = Query(1000, ge=1, le=5000)):
+        return await asyncio.to_thread(JOURNAL.read, after, limit)
 
     async def asset_for(ident, principal):
         return await queue.visibility.get(ident, principal)

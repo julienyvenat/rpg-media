@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import re
+import time
 from typing import Awaitable, Callable
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvide
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
 from .observability import CONTEXT, begin, bind, current_request_id
+from .sante import AI_PROVIDERS
 from .models import Asset, BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
@@ -425,9 +427,10 @@ class JobQueue:
             return generation.model_copy(update={'provider': speech_provider_key(model), 'model': model})
         if generation.provider == "default":
             local = self.providers.get("local-image")
-            if (isinstance(local, LocalImageProvider) and generation.model in (None, local.model)
-                    and await local.available()):
-                return generation.model_copy(update={"provider": "local-image"})
+            if isinstance(local, LocalImageProvider) and generation.model in (None, local.model):
+                if await local.available():
+                    return generation.model_copy(update={"provider": "local-image"})
+                AI_PROVIDERS.relay("local-image", "image", generation.campaign_ref)
             generation = generation.model_copy(update={"provider": "openrouter-image"})
         provider = self.providers.get(generation.provider)
         if isinstance(provider, FakeImageProvider) and generation.model is None:
@@ -463,6 +466,8 @@ class JobQueue:
             ('openai-speech', 'wav', isinstance(self.providers.get('openai-speech'), OpenAISpeechProvider))) if available]
         if not fallbacks:
             raise JobError('provider_unavailable')
+        if isinstance(local, LocalSpeechProvider):
+            AI_PROVIDERS.relay('local-speech', 'speech', generation.campaign_ref)
         name, audio = fallbacks[0]
         # A remote voice cannot clone: the line is spoken with a generic voice and cached under its own fingerprint.
         speech = generation.speech.model_copy(update={'reference_asset_id': None, 'reference_text': None, 'seed': None,
@@ -806,9 +811,9 @@ class JobQueue:
                     sent=True
                 actual=None
                 if isinstance(provider, LocalSpeechProvider):
-                    result=await provider.generate(request,reference_audio=reference_audio)
+                    result=await self.measured(job,provider.generate(request,reference_audio=reference_audio))
                 else:
-                    result=await provider.generate(request)
+                    result=await self.measured(job,provider.generate(request))
                 if personal:
                     if result.cost_currency != 'USD' or result.cost_amount is None or not result.cost_amount.is_finite() or result.cost_amount < 0:
                         raise JobError('cost_unknown')
@@ -865,10 +870,24 @@ class JobQueue:
             await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual,personal_actual=personal_actual)
         return True
 
+    async def measured(self, job, call):
+        """Page santé : appel, échec et lenteur comptés par clé de fournisseur (sans le modèle), type et partie ;
+        un modèle personnel reste `personal`, jamais l'identité du membre qui le fournit."""
+        payload=job.request
+        provider='personal' if payload.get('personal_model_id') else payload['provider'].split(':')[0]
+        start=time.monotonic()
+        failed=True
+        try:
+            result=await call
+            failed=False
+            return result
+        finally:
+            AI_PROVIDERS.call(provider,payload.get('kind'),job.campaign_ref,seconds=time.monotonic()-start,error=failed)
+
     async def sound_assets(self, job, payload, provider):
         """Bank sound (PS-4): the bank's source, license and attribution become the asset provenance; never generated."""
         request=SoundRequest.model_validate(payload["sound"])
-        result=await provider.find(request)
+        result=await self.measured(job,provider.find(request))
         duration=validate_audio(result.content,result.mime)
         parameters={"provider_config_version":provider.config_version,"request":request.model_dump(mode="json"),
                     "duration_seconds":duration,

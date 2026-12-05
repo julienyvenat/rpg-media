@@ -33,6 +33,16 @@ class LocalGpu:
         except Exception:
             return False
 
+    async def health(self, timeout=2.0) -> dict | None:
+        """Corps de `/health` (occupation, mémoire de la carte) pour la page santé, ou None si le serveur ne répond pas."""
+        try:
+            async with self.client(timeout) as client:
+                response = await client.get(self.url + "/health")
+            body = response.json() if response.status_code == 200 else None
+            return body if isinstance(body, dict) else None
+        except Exception:
+            return None
+
     async def post(self, path, body) -> bytes:
         try:
             async with self.client(self.timeout) as client:
