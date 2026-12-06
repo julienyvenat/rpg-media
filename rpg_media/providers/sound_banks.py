@@ -118,6 +118,8 @@ class FakeSoundBank(SoundBank):
         ("tavern", {"tavern", "taverne", "auberge", "inn", "crowd", "foule"}, "Tavern crowd", "ambiance"),
         ("storm", {"storm", "orage", "thunder", "tonnerre", "rain", "pluie"}, "Thunderstorm", "ambiance"),
         ("forest", {"forest", "foret", "birds", "oiseaux", "wind", "vent"}, "Forest birds", "ambiance"),
+        # Scène du quai de la démo de recette (« Quai des Brumes ambience ») : préprod sans banque de sons réelle.
+        ("harbor", {"harbor", "harbour", "port", "quai", "quay", "fog", "brume", "brumes", "mist"}, "Foggy harbor", "ambiance"),
         ("boar", {"boar", "sanglier", "pig", "cochon", "grunt", "grognement"}, "Boar grunt", "cry"),
         ("cow", {"cow", "vache", "boeuf", "ox", "bull", "taureau", "moo"}, "Cow moo", "cry"),
         ("wolf", {"wolf", "loup", "howl", "hurlement"}, "Wolf howl", "cry"),

@@ -28,6 +28,14 @@ def test_fake_bank_keeps_cries_and_ambiances_apart():
         run(bank.find(SoundRequest(query="grotte", category="cry")))
 
 
+def test_fake_bank_has_the_demo_quay_ambiance():
+    """La musique de la scène du quai de la démo de recette cherche « Quai des Brumes ambience » (préprod, YVE-289)."""
+    harbor = run(FakeSoundBank().find(SoundRequest(query="Quai des Brumes ambience", lang="en")))
+    assert harbor.bank_id == "harbor" and harbor.license == "CC0-1.0"
+    with pytest.raises(ProviderError):
+        run(FakeSoundBank().find(SoundRequest(query="Quai des Brumes", category="cry")))
+
+
 def test_a_cry_job_keeps_its_category_and_ambiance_jobs_keep_their_fingerprint(queue):
     job = run(queue.submit(sound("vache", sound={"query": "vache", "lang": "fr", "category": "cry"}), preparer()))
     done = finished(queue, job, preparer())
