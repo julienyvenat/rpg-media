@@ -69,7 +69,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 
 | Route | Corps | Réponse |
 |---|---|---|
-| `GET /health` | — | `{"status":"ok","busy":bool,"models":{...}}` |
+| `GET /health` | — | `{"status":"ok","busy":bool,"models":{...},"memory_used_bytes":int\|null,"memory_total_bytes":int\|null}` (mémoire de la carte via `torch.cuda.mem_get_info()`, `null` sans CUDA ; aucun modèle chargé) |
 | `POST /speech` | `{"mode":"design","text","lang","seed","voice_design"}` ou `{"mode":"clone","text","lang","seed","reference_audio" (WAV base64),"reference_text"}` | `audio/wav` |
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
 

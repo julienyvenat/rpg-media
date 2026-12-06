@@ -5,9 +5,14 @@ from rpg_media.api.app import create_app
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
 
-def test_healthz():
+def test_healthz(monkeypatch):
+    monkeypatch.delenv("RPG_VERSION", raising=False)
     with TestClient(create_app()) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "rpg-media"}
+        body = client.get("/healthz").json()
+    # Corps détaillé et métriques : tests/test_sante.py (page santé, lot 1).
+    assert {key: body[key] for key in ("service", "version")} == {"service": "rpg-media", "version": None}
+    assert set(body) == {"status", "service", "version", "started_at", "dependencies"}
+    assert body["dependencies"]["database"]["status"] == "ok"
 
 
 def test_openapi():

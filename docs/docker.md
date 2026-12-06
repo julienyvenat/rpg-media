@@ -33,6 +33,15 @@ docker compose up -d
 curl --fail http://127.0.0.1:8001/healthz
 ```
 
+Page santé (lot 1, contrat dans rpg-platform `docs/conventions-inter-services.md`) : `/healthz` répond
+toujours 200 avec `version` (argument de construction `RPG_VERSION`, `null` sans lui), `started_at` et
+`dependencies` (`database` : `SELECT 1` ; `storage` : volume présent et inscriptible, `degraded` sous 5 %
+d'espace libre ; `gpu` si `MEDIA_LOCAL_GPU_URL` est posé, `degraded` s'il ne répond pas en 2 s), gardées
+10 s (30 s pour le serveur GPU). Avec `X-Sante-Token` égal à `RPG_SANTE_TOKEN` (vide = jamais), la réponse
+ajoute `metrics` (`storage`, `jobs`, `gpu`, `ai_providers` par clé de fournisseur, type et partie) et
+`GET /healthz/journaux?after=&limit=` rend les 5 000 dernières lignes de log, déjà filtrées, sans les
+accès à `/healthz` ; sans le jeton, 404.
+
 Après changement UID/GID, un volume déjà créé doit garder une propriété
 compatible ; aucune suppression automatique de données. La validation
 build/runtime nécessite les droits du moteur Docker ; des tests Python

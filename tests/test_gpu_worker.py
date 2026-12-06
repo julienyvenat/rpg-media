@@ -74,6 +74,23 @@ def test_worker_endpoints_and_validation():
         assert client.post(path, json=body).status_code == 422, body
 
 
+def test_worker_health_reports_card_memory_without_loading_a_model(monkeypatch):
+    """Page santé (lot 1) : mémoire lue par torch.cuda.mem_get_info() si CUDA est là, `null` sinon (torch simulé)."""
+    import types
+    backend = FakeBackend()
+    client = TestClient(create_app(backend))
+    cuda = types.SimpleNamespace(is_available=lambda: True, mem_get_info=lambda: (2 * 1024**3, 8 * 1024**3))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    body = client.get("/health").json()
+    assert (body["busy"], body["memory_used_bytes"], body["memory_total_bytes"]) == (False, 6 * 1024**3, 8 * 1024**3)
+    cuda.is_available = lambda: False
+    assert {k: client.get("/health").json()[k] for k in ("memory_used_bytes", "memory_total_bytes")} == \
+        {"memory_used_bytes": None, "memory_total_bytes": None}
+    monkeypatch.setitem(sys.modules, "torch", None)  # torch absent : import impossible
+    assert client.get("/health").json()["memory_total_bytes"] is None
+    assert backend.calls == []
+
+
 def test_worker_errors_are_opaque():
     client = TestClient(create_app(FakeBackend(fail=True)))
     response = client.post("/image", json={"prompt": "SECRET_PROMPT", "width": 1024, "height": 1024})

@@ -54,6 +54,19 @@ class ImageBody(BaseModel):
         return self
 
 
+def gpu_memory() -> tuple[int | None, int | None]:
+    """Mémoire de la carte (utilisée, totale) en octets pour la page santé de rpg-media ; sans charger de modèle.
+    (None, None) sans torch ou sans CUDA."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None, None
+        free, total = torch.cuda.mem_get_info()
+        return int(total - free), int(total)
+    except Exception:
+        return None, None
+
+
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes and image() returning PNG bytes (blocking)."""
     app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
@@ -74,7 +87,9 @@ def create_app(backend) -> FastAPI:
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "busy": lock.locked(), "models": backend.models()}
+        used, total = gpu_memory()
+        return {"status": "ok", "busy": lock.locked(), "models": backend.models(),
+                "memory_used_bytes": used, "memory_total_bytes": total}
 
     @app.post("/speech")
     async def speech(body: SpeechBody):
