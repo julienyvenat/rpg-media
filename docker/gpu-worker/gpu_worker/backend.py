@@ -1,6 +1,7 @@
 """Models retained by the GTX 1080 bench (27/11/2026), all in fp32: fp16 is slow on Pascal and degraded the voices.
 
-Only one model is resident: switching from voice to image (or design to clone) unloads the previous one first.
+Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
+first. M-LSD (map walls, 6 MB) stays loaded beside it.
 """
 from __future__ import annotations
 
@@ -25,9 +26,22 @@ NEGATIVE_PROMPT = "blurry, deformed, extra fingers, extra heads, text, watermark
 class GpuBackend:
     def __init__(self):
         self.kind, self.model = None, None
+        self.walls_model = None  # M-LSD (6 Mo) reste chargé à côté du modèle de voix ou d'image : rien à recharger
 
     def models(self):
         return {**MODELS, "loaded": self.kind}
+
+    def load_walls(self):
+        if self.walls_model is None:
+            import torch
+            from controlnet_aux.mlsd.models.mbv2_mlsd_large import MobileV2_MLSD_Large
+            from huggingface_hub import hf_hub_download
+
+            repository, filename = MODELS["walls"].rsplit("/", 1)
+            model = MobileV2_MLSD_Large()
+            model.load_state_dict(torch.load(hf_hub_download(repository, filename), map_location="cpu"), strict=True)
+            self.walls_model = model.to("cuda").eval()
+        return self.walls_model
 
     def load(self, kind):
         if self.kind == kind:
@@ -37,15 +51,7 @@ class GpuBackend:
         self.kind, self.model = None, None
         gc.collect()
         torch.cuda.empty_cache()
-        if kind == "walls":
-            from controlnet_aux.mlsd.models.mbv2_mlsd_large import MobileV2_MLSD_Large
-            from huggingface_hub import hf_hub_download
-
-            repository, filename = MODELS["walls"].rsplit("/", 1)
-            model = MobileV2_MLSD_Large()
-            model.load_state_dict(torch.load(hf_hub_download(repository, filename), map_location="cpu"), strict=True)
-            model.to("cuda").eval()
-        elif kind == "image":
+        if kind == "image":
             from diffusers import StableDiffusionPipeline
 
             pipe = StableDiffusionPipeline.from_pretrained(MODELS["image"], torch_dtype=torch.float32, variant="fp16",
@@ -111,7 +117,7 @@ class GpuBackend:
         from controlnet_aux.mlsd.utils import pred_lines
         from PIL import Image
 
-        model = self.load("walls")
+        model = self.load_walls()
         pixels = np.array(Image.open(io.BytesIO(picture)).convert("RGB"))
         height, width = pixels.shape[:2]
         lines = []

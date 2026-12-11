@@ -118,12 +118,17 @@ class LocalWallDetector(LocalGpu):
     Pas de repli payant ni distant : PC éteint, le créateur dessine les murs ou réessaie plus tard."""
     name = "local-walls"
     model = "m-lsd-large-512"
-    max_lines = 100_000
+    max_lines = 10_000  # M-LSD rend au plus 200 segments par tuile de 512 px, 25 tuiles pour 2 048 px
 
-    async def busy(self) -> bool | None:
-        """True si le PC génère déjà une voix ou une image (la détection attendrait), None s'il ne répond pas."""
+    async def state(self) -> str:
+        """"ready", "busy" (le PC génère une voix ou une image), "outdated" (serveur sans /walls, à reconstruire) ou
+        "unavailable" (pas de réponse)."""
         body = await self.health(5.0)
-        return None if body is None else body.get("busy") is True
+        if body is None:
+            return "unavailable"
+        if not isinstance(body.get("models"), dict) or "walls" not in body["models"]:
+            return "outdated"
+        return "busy" if body.get("busy") is True else "ready"
 
     async def lines(self, image: bytes) -> list[list[float]]:
         data = await self.post("/walls", {"image": base64.b64encode(image).decode()})

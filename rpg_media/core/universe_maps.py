@@ -4,6 +4,7 @@ Même schéma que les portraits délégués par rpg-characters : seul ``service/
 (``owner_sub``) qu'il a lui-même autorisé à écrire dans l'univers ; le job et l'image appartiennent à ce membre, hors de
 toute campagne. rpg-media vérifie en direct auprès du hub que le service et le membre sont actifs, puis applique les
 quotas, le budget nul et le modèle gratuit approuvé, comme pour toute génération."""
+import asyncio
 import base64
 import binascii
 from uuid import UUID
@@ -16,7 +17,7 @@ from sqlmodel import Session
 from .models import Asset, Job
 from .jobs import Generation, JobError
 from .wall_detection import DetectionError, prepare, propose_walls
-from rpg_media.providers.images import ImageRequest
+from rpg_media.providers.images import ImageRequest, ProviderError
 
 CODEX = 'service/codex'
 UNIVERSE_REF = r'^codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
@@ -99,26 +100,36 @@ async def universe_map_asset(ident, job_ident, body, principal, queue):
         return asset
 
 
+# Une détection à la fois : l'image décodée et le tri tiennent en mémoire du NAS, et le PC n'en traite qu'une.
+_DETECTING = asyncio.Lock()
+
+
 async def detect_universe_walls(body, principal, queue, detector):
     """Murs et portes proposés sur une carte du codex (CDC Murs, lot 2, MV-2) : rien n'est enregistré, ni ici ni au codex.
 
-    Seul le PC de calcul local détecte (coût nul, à la demande) ; éteint ou occupé, la demande échoue proprement."""
+    Seul le PC de calcul local détecte (coût nul, à la demande) ; absent, éteint, périmé ou occupé, la demande échoue
+    proprement (503) avant de décoder l'image."""
     await universe_map_owner(body, principal, queue, generate=True)
     try:
         image = base64.b64decode(body.image_base64, validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(422) from None
-    try:
-        analysed, width, height = await run_in_threadpool(prepare, image)
-    except DetectionError as error:
-        raise JobError(str(error)) from None
     if detector is None:
         raise JobError('provider_unavailable')
-    busy = await detector.busy()
-    if busy is None:
-        raise JobError('provider_unavailable')
-    if busy:
+    if _DETECTING.locked():
         raise JobError('provider_busy')
-    lines = await detector.lines(analysed)
-    proposal = await run_in_threadpool(propose_walls, analysed, lines)
+    async with _DETECTING:
+        state = await detector.state()
+        if state != 'ready':
+            raise JobError({'busy': 'provider_busy', 'outdated': 'provider_outdated'}.get(state, 'provider_unavailable'))
+        try:
+            analysed, width, height = await run_in_threadpool(prepare, image)
+        except DetectionError as error:
+            raise JobError(str(error)) from None
+        try:
+            lines = await detector.lines(analysed)
+        except ProviderError as error:
+            # Réponse trop grosse ou mal formée : panne du PC, pas une erreur de la demande.
+            raise JobError('provider_unavailable' if error.code == 'provider_unavailable' else 'provider_failed') from None
+        proposal = await run_in_threadpool(propose_walls, analysed, lines)
     return {**proposal, 'width': width, 'height': height, 'provider': detector.name, 'model': detector.model}

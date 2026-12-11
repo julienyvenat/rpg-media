@@ -22,7 +22,8 @@ REACH = 6                  # un mur peut être décalé de quelques pixels du se
 ANGLE = math.radians(4)    # segments alignés : même direction à 4° près...
 OFFSET = 0.008             # ... et proches (les deux faces d'un mur épais), en fraction du côté le plus long
 DIAGONAL = 4               # un mur ni horizontal ni vertical doit être 4 fois plus long que le minimum (débris des angles)
-AXIS = math.radians(2)     # presque horizontal ou vertical : redressé
+AXIS = math.radians(2)     # à 2° près de l'horizontale ou de la verticale (imprécision de M-LSD) : redressé, si ses
+                           # extrémités bougent de 3 fois l'écart entre deux faces d'un mur au plus (vrai mur incliné gardé)
 SHADOW = math.radians(20)  # segment presque parallèle à un mur plus long et collé à lui : débris de ce mur
 DOOR = (0.01, 0.06)        # trou entre deux murs alignés pris pour une porte, en fraction du côté le plus long
 
@@ -71,6 +72,9 @@ def propose_walls(image: bytes, lines: list) -> dict:
         if not any(_shadowed(wall, longer) for longer in kept):
             kept.append(wall)
     walls = kept
+    # Une porte sans mur gardé à l'une de ses extrémités (murs écartés comme débris) n'a plus de sens.
+    doors = [door for door in doors if any(math.dist(end, wall_end) <= 2 * REACH for end in (door[:2], door[2:])
+                                           for wall in walls for wall_end in (wall[:2], wall[2:]))]
     doors.sort(key=_length, reverse=True)
     doors = doors[:MAX_WALLS // 10]
     walls = walls[:MAX_WALLS - len(doors)]
@@ -147,17 +151,17 @@ def _merge(segments, minimum, longest):
     for segment in sorted(segments, key=_length, reverse=True):
         x0, y0, x1, y1 = segment
         angle = math.atan2(y1 - y0, x1 - x0) % math.pi
-        if min(angle, math.pi - angle) < AXIS:
-            angle = 0.0
-        elif abs(angle - math.pi / 2) < AXIS:
-            angle = math.pi / 2
+        for axis in (0.0, math.pi / 2, math.pi):
+            if abs(angle - axis) < AXIS and _length(segment) * math.sin(abs(angle - axis)) <= 3 * near:
+                angle = axis % math.pi
         for cluster in clusters:
             difference = abs(angle - cluster[0])
             if min(difference, math.pi - difference) > ANGLE:
                 continue
             dx, dy = math.cos(cluster[0]), math.sin(cluster[0])
             offset = -dy * (x0 + x1) / 2 + dx * (y0 + y1) / 2
-            if abs(offset - cluster[1]) <= near:
+            # Les deux extrémités, pas seulement le milieu : un long segment un peu incliné ne rejoint pas le groupe.
+            if all(abs(-dy * x + dx * y - cluster[1]) <= near for x, y in ((x0, y0), (x1, y1))):
                 a, b = sorted((dx * x0 + dy * y0, dx * x1 + dy * y1))
                 cluster[1] = (cluster[1] * cluster[2] + offset * (b - a)) / (cluster[2] + b - a)
                 cluster[2] += b - a

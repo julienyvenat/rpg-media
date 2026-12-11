@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         code=exc.code
         if code=='forbidden':
             status=403
-        elif code in ('hub_unavailable','provider_unavailable','provider_busy','personal_models_disabled'):
+        elif code in ('hub_unavailable','provider_unavailable','provider_busy','provider_outdated','provider_failed','personal_models_disabled'):
             status=503
         elif code in ('user_quota_exceeded','campaign_quota_exceeded','budget_exceeded','personal_budget_exceeded','personal_budget_reserved'):
             status=429

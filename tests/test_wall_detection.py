@@ -113,15 +113,16 @@ def test_prepare_bounds_the_analysed_image():
 
 class Gpu:
     """Serveur GPU simulé : GET /health, POST /walls -> segments bruts."""
-    def __init__(self, up=True, busy=False, lines=None):
+    def __init__(self, up=True, busy=False, lines=None, models=("walls",)):
         self.up, self.busy, self.lines, self.calls = up, busy, RAW if lines is None else lines, []
+        self.models = {name: "fake" for name in models}
 
     def __call__(self, request):
         if not self.up:
             raise httpx.ConnectError("down")
         self.calls.append(request.url.path)
         if request.url.path == "/health":
-            return httpx.Response(200, json={"status": "ok", "busy": self.busy, "models": {}})
+            return httpx.Response(200, json={"status": "ok", "busy": self.busy, "models": self.models})
         body = json.loads(request.content)
         assert base64.b64decode(body["image"]).startswith(b"\x89PNG")
         return httpx.Response(200, json={"lines": self.lines})
@@ -165,13 +166,14 @@ def test_detection_is_reserved_to_the_codex_for_an_active_member(rest):
         assert client.post(url, json=wrong, headers=codex(key, "media:generate")).status_code == 422
     refused = client.post(url, json=detection(b"GIF89a not a map"), headers=codex(key, "media:generate"))
     assert refused.status_code == 422 and refused.json()["error"]["details"] == [{"code": "map_image_invalid"}]
-    assert gpu.calls == []
+    assert gpu.calls == ["/health"]  # seule l'image illisible a passé les droits ; rien n'est envoyé au GPU
 
 
 @pytest.mark.parametrize("detector, code", [
     (None, "provider_unavailable"),                  # MEDIA_LOCAL_GPU_URL absent
     (Gpu(up=False), "provider_unavailable"),         # PC éteint
     (Gpu(busy=True), "provider_busy"),               # PC occupé par une voix ou une image
+    (Gpu(models=("image",)), "provider_outdated"),   # serveur GPU d'avant le lot 2, sans /walls : à reconstruire
 ])
 def test_detection_fails_cleanly_without_the_local_gpu(rest, detector, code):
     client, key, _ = rest
@@ -182,7 +184,7 @@ def test_detection_fails_cleanly_without_the_local_gpu(rest, detector, code):
     assert response.status_code == 503
     assert response.json()["error"]["details"] == [{"code": code}]
     if detector is not None and detector.up:
-        assert detector.calls == ["/health"]  # occupé : rien n'est envoyé au GPU
+        assert detector.calls == ["/health"]  # occupé ou périmé : rien n'est envoyé au GPU
 
 
 @pytest.mark.parametrize("lines", [[[0, 0, 1]], [[0, 0, 1, "x"]], [[0, 0, 1, float("nan")]], {"a": 1}])
@@ -190,8 +192,47 @@ def test_malformed_gpu_answer_is_rejected(rest, lines):
     client, key, _ = rest
     client.app.state.queue.membership = active()
     client.app.state.wall_detector = LocalWallDetector(url="http://gpu:8090", transport=httpx.MockTransport(
-        lambda request: httpx.Response(200, json={"status": "ok", "busy": False}) if request.url.path == "/health"
+        lambda request: httpx.Response(200, json={"status": "ok", "busy": False, "models": {"walls": "m"}})
+        if request.url.path == "/health"
         else httpx.Response(200, content=json.dumps({"lines": lines}).encode())))
     response = client.post("/api/v1/universe-maps/walls", json=detection(), headers=codex(key, "media:generate"))
-    assert response.status_code == 422
-    assert response.json()["error"]["details"] == [{"code": "provider_invalid_response"}]
+    # Panne du PC, pas une erreur de la demande : 503, que le codex traduit en « service indisponible ».
+    assert response.status_code == 503
+    assert response.json()["error"]["details"] == [{"code": "provider_failed"}]
+
+
+def test_one_detection_at_a_time(rest):
+    """Clics répétés : une seule détection en cours (mémoire du NAS, file du PC) ; la suivante répond « occupé »."""
+    import asyncio
+    from rpg_media.core import universe_maps
+    client, key, _ = rest
+    client.app.state.queue.membership = active()
+    gpu = Gpu()
+    client.app.state.wall_detector = LocalWallDetector(url="http://gpu:8090", transport=httpx.MockTransport(gpu))
+    asyncio.run(universe_maps._DETECTING.acquire())
+    try:
+        response = client.post("/api/v1/universe-maps/walls", json=detection(), headers=codex(key, "media:generate"))
+    finally:
+        universe_maps._DETECTING.release()
+    assert response.status_code == 503 and response.json()["error"]["details"] == [{"code": "provider_busy"}]
+    assert gpu.calls == []
+
+
+def test_prepare_refuses_more_than_40_megapixels():
+    huge = io.BytesIO()
+    Image.new("1", (8000, 5001)).save(huge, format="PNG")  # 1 bit par pixel : petit fichier, 40 Mpx décodés
+    with pytest.raises(DetectionError):
+        prepare(huge.getvalue())
+
+
+def test_a_long_slightly_tilted_wall_keeps_its_angle():
+    """Un vrai mur incliné de 1,9° sur 1 900 px n'est pas redressé (ses extrémités bougeraient de 60 px)."""
+    picture = Image.new("RGB", (2000, 400), (196, 170, 130))
+    ImageDraw.Draw(picture).line([(50, 100), (1950, 163)], fill=(20, 15, 10), width=6)
+    output = io.BytesIO()
+    picture.save(output, format="PNG")
+    image, width, height = prepare(output.getvalue())
+    walls = propose_walls(image, [[50 * width / 2000, 100 * height / 400, 1950 * width / 2000, 163 * height / 400]])["walls"]
+    assert len(walls) == 1
+    x0, y0, x1, y1 = walls[0]["c"]
+    assert abs(y0 * 400 - 100) <= 8 and abs(y1 * 400 - 163) <= 8, walls

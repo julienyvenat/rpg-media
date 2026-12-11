@@ -89,9 +89,11 @@ Sous Linux : `docker compose -f compose.gpu.yaml up -d --build`. Les modèles (~
 ## Murs et portes proposés (CDC Murs, lot 2)
 
 Bouton « Détecter les murs » du Studio du codex (MV-2) : à la demande seulement, coût nul, sur ce PC seulement. Il n'y a
-pas de repli distant : PC absent (`MEDIA_LOCAL_GPU_URL` vide), éteint ou occupé par une voix ou une image (`busy` de
-`/health`), la détection échoue proprement (`provider_unavailable` ou `provider_busy`) et le créateur dessine les murs
-ou réessaie plus tard. Rien n'est enregistré : le codex affiche la proposition, le créateur la corrige puis l'enregistre.
+pas de repli distant. La détection échoue proprement (503), avant de décoder l'image, si le PC est absent
+(`MEDIA_LOCAL_GPU_URL` vide) ou éteint (`provider_unavailable`), occupé par une voix ou une image (`busy` de `/health`)
+ou par une autre détection (`provider_busy`, une seule à la fois), ou si son serveur date d'avant ce lot (`/health` sans
+modèle `walls` : `provider_outdated`, reconstruire l'image). Une réponse du PC mal formée ou trop grosse donne
+`provider_failed`. Le créateur dessine alors les murs ou réessaie plus tard. Rien n'est enregistré : le codex affiche la proposition, le créateur la corrige puis l'enregistre.
 
 1. rpg-media ramène l'image à 2 048 px de côté au plus (PNG) et l'envoie à `POST /walls`.
 2. Le serveur lit la carte par tuiles de 512 px qui se chevauchent avec **M-LSD** (détecteur de segments,
@@ -100,7 +102,10 @@ ou réessaie plus tard. Rien n'est enregistré : le codex affiche la proposition
 3. rpg-media (`rpg_media/core/wall_detection.py`) ne garde que les portions de segments qui longent un vrai contraste
    de l'image floutée (la grille fine s'efface au flou), fusionne les segments alignés (les deux faces d'un mur épais
    donnent un mur), écarte les débris des angles, puis propose une porte fermée dans chaque trou de 1 à 6 % du côté de
-   la carte entre deux murs alignés.
+   la carte entre deux murs alignés, si au moins un de ces murs est gardé. Un segment à moins de 2° de l'horizontale ou
+de la verticale est redressé, sauf si ses extrémités bougeraient trop (un vrai mur incliné garde son angle).
+
+M-LSD (6 Mo) reste chargé à côté du modèle de voix ou d'image : une détection ne décharge rien.
 
 Limites connues (la proposition est toujours corrigée) : M-LSD ne trouve que des **murs droits** (grottes et murs
 courbes sont à dessiner), les bords de meubles et de tables sont proposés comme murs, les fenêtres ne sont pas

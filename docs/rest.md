@@ -65,8 +65,9 @@ toute génération. Une demande identique retrouve le même job.
 Murs et portes proposés (CDC « Murs, portes, vision et éclairage », lot 2) : `service/codex` (`media:generate`) appelle
 `POST /api/v1/universe-maps/walls` avec `owner_sub`, `universe_ref` et `image_base64` (PNG, JPEG ou WebP de la carte,
 16 Mio et 40 Mpx au plus). Réponse synchrone `{walls, candidates, detected: {walls, doors}, width, height, provider,
-model}` au format des murs du codex ; aucun job ni asset n'est créé. Seul le PC de calcul local détecte : absent ou
-éteint 503 `provider_unavailable`, occupé 503 `provider_busy`, image illisible 422 `map_image_invalid`. Voir
+model}` au format des murs du codex ; aucun job ni asset n'est créé. Seul le PC de calcul local détecte, une
+détection à la fois : absent ou éteint 503 `provider_unavailable`, occupé 503 `provider_busy`, serveur à reconstruire
+503 `provider_outdated`, réponse du PC invalide 503 `provider_failed`, image illisible 422 `map_image_invalid`. Voir
 [GPU local](local-gpu.md#murs-et-portes-proposés-cdc-murs-lot-2).
 
 ## Exécution et configuration
