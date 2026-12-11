@@ -72,6 +72,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `GET /health` | — | `{"status":"ok","busy":bool,"models":{...},"memory_used_bytes":int\|null,"memory_total_bytes":int\|null}` (mémoire de la carte via `torch.cuda.mem_get_info()`, `null` sans CUDA ; aucun modèle chargé) |
 | `POST /speech` | `{"mode":"design","text","lang","seed","voice_design"}` ou `{"mode":"clone","text","lang","seed","reference_audio" (WAV base64),"reference_text"}` | `audio/wav` |
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
+| `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 
 Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
 « MJ seul »). rpg-media traduit tout échec en `provider_unavailable`.
@@ -85,10 +86,33 @@ powershell -ExecutionPolicy Bypass -File .\docker\gpu-worker\start-gpu-worker.ps
 Sous Linux : `docker compose -f compose.gpu.yaml up -d --build`. Les modèles (~20 Go) se téléchargent
 à la première génération de chaque type et restent dans le volume `hf-cache`.
 
+## Murs et portes proposés (CDC Murs, lot 2)
+
+Bouton « Détecter les murs » du Studio du codex (MV-2) : à la demande seulement, coût nul, sur ce PC seulement. Il n'y a
+pas de repli distant : PC absent (`MEDIA_LOCAL_GPU_URL` vide), éteint ou occupé par une voix ou une image (`busy` de
+`/health`), la détection échoue proprement (`provider_unavailable` ou `provider_busy`) et le créateur dessine les murs
+ou réessaie plus tard. Rien n'est enregistré : le codex affiche la proposition, le créateur la corrige puis l'enregistre.
+
+1. rpg-media ramène l'image à 2 048 px de côté au plus (PNG) et l'envoie à `POST /walls`.
+2. Le serveur lit la carte par tuiles de 512 px qui se chevauchent avec **M-LSD** (détecteur de segments,
+   `lllyasviel/Annotators/mlsd_large_512_fp32.pth`, 6 Mo, Apache 2.0, paquet `controlnet_aux`) et rend tous les
+   segments trouvés : murs, mais aussi grille, meubles et lignes fantômes.
+3. rpg-media (`rpg_media/core/wall_detection.py`) ne garde que les portions de segments qui longent un vrai contraste
+   de l'image floutée (la grille fine s'efface au flou), fusionne les segments alignés (les deux faces d'un mur épais
+   donnent un mur), écarte les débris des angles, puis propose une porte fermée dans chaque trou de 1 à 6 % du côté de
+   la carte entre deux murs alignés.
+
+Limites connues (la proposition est toujours corrigée) : M-LSD ne trouve que des **murs droits** (grottes et murs
+courbes sont à dessiner), les bords de meubles et de tables sont proposés comme murs, les fenêtres ne sont pas
+distinguées. Ordres de grandeur sur le processeur du NAS : 12 à 40 s pour la lecture d'une carte de 2 048 px, 1 à 8 s
+de tri ; quelques secondes sur la GTX 1080. Le poids se télécharge à la première détection (volume `hf-cache`).
+
 ## Tests
 
 - `tests/test_local_gpu.py` : fournisseurs, empreintes, cache, références, repli serveur arrêté (transport simulé).
-- `tests/test_gpu_worker.py` : serveur avec un moteur factice (validation, file unique, erreurs opaques) et
-  contrat de bout en bout avec les fournisseurs de rpg-media.
+- `tests/test_gpu_worker.py` : serveur avec un moteur factice (validation, file unique, erreurs opaques, `/walls`,
+  tuiles) et contrat de bout en bout avec les fournisseurs de rpg-media.
+- `tests/test_wall_detection.py` : tri des segments sur une carte de test (grille et fantômes écartés, portes trouvées),
+  route déléguée au codex (droits, rien d'enregistré, PC absent, éteint ou occupé).
 
 Le moteur réel (`gpu_worker/backend.py`) n'est exécuté que sur le PC : aucun GPU en CI.

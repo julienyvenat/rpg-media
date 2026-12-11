@@ -13,9 +13,12 @@ MODELS = {
     "design": os.environ.get("GPU_DESIGN_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),
     "clone": os.environ.get("GPU_CLONE_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
     "image": os.environ.get("GPU_IMAGE_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5"),
+    # M-LSD (détecteur de segments, Apache 2.0) : murs proposés sur une carte, CDC Murs lot 2.
+    "walls": os.environ.get("GPU_WALLS_MODEL", "lllyasviel/Annotators/mlsd_large_512_fp32.pth"),
 }
 LANGUAGES = {"fr": "French", "en": "English"}
 STEPS = int(os.environ.get("GPU_IMAGE_STEPS", "25"))
+TILE, STRIDE = 512, 448  # M-LSD lit 512 px : la carte est lue par tuiles à sa résolution, qui se chevauchent
 NEGATIVE_PROMPT = "blurry, deformed, extra fingers, extra heads, text, watermark, lowres"
 
 
@@ -34,7 +37,15 @@ class GpuBackend:
         self.kind, self.model = None, None
         gc.collect()
         torch.cuda.empty_cache()
-        if kind == "image":
+        if kind == "walls":
+            from controlnet_aux.mlsd.models.mbv2_mlsd_large import MobileV2_MLSD_Large
+            from huggingface_hub import hf_hub_download
+
+            repository, filename = MODELS["walls"].rsplit("/", 1)
+            model = MobileV2_MLSD_Large()
+            model.load_state_dict(torch.load(hf_hub_download(repository, filename), map_location="cpu"), strict=True)
+            model.to("cuda").eval()
+        elif kind == "image":
             from diffusers import StableDiffusionPipeline
 
             pipe = StableDiffusionPipeline.from_pretrained(MODELS["image"], torch_dtype=torch.float32, variant="fp16",
@@ -92,6 +103,36 @@ class GpuBackend:
         output = io.BytesIO()
         picture.save(output, format="PNG")
         return output.getvalue()
+
+    def walls(self, picture):
+        """Segments [x0, y0, x1, y1] en pixels de l'image (PNG, 2048 px de côté au plus, préparée par rpg-media)."""
+        import numpy as np
+        import torch
+        from controlnet_aux.mlsd.utils import pred_lines
+        from PIL import Image
+
+        model = self.load("walls")
+        pixels = np.array(Image.open(io.BytesIO(picture)).convert("RGB"))
+        height, width = pixels.shape[:2]
+        lines = []
+        with torch.no_grad():
+            for x, y in tiles(width, height):
+                tile = np.ascontiguousarray(pixels[y:y + TILE, x:x + TILE])
+                try:
+                    found = pred_lines(tile, model, [TILE, TILE], 0.1, 10.0)
+                except IndexError:  # aucun segment dans la tuile
+                    continue
+                lines.extend([float(a) + x, float(b) + y, float(c) + x, float(d) + y] for a, b, c, d in found)
+        return lines
+
+
+def tiles(width, height):
+    """Coins des tuiles qui couvrent l'image ; la dernière de chaque rangée colle au bord."""
+    def starts(size):
+        if size <= TILE:
+            return [0]
+        return sorted({*range(0, size - TILE, STRIDE), size - TILE})
+    return [(x, y) for y in starts(height) for x in starts(width)]
 
 
 def app():

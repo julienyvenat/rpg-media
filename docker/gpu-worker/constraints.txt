@@ -1,5 +1,7 @@
 # Empêche pip de remplacer le torch cu126 installé avant (compatible Pascal).
 torch==2.7.1
 torchaudio==2.7.1
+# controlnet_aux (M-LSD, murs des cartes) demande torchvision : celle de torch 2.7.1 cu126.
+torchvision==0.22.1
 # sox 1.5.0 n'existe qu'en source et son setup.py importe numpy : la 1.4.1 a une roue.
 sox==1.4.1

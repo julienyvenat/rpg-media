@@ -4,14 +4,18 @@ Même schéma que les portraits délégués par rpg-characters : seul ``service/
 (``owner_sub``) qu'il a lui-même autorisé à écrire dans l'univers ; le job et l'image appartiennent à ce membre, hors de
 toute campagne. rpg-media vérifie en direct auprès du hub que le service et le membre sont actifs, puis applique les
 quotas, le budget nul et le modèle gratuit approuvé, comme pour toute génération."""
+import base64
+import binascii
 from uuid import UUID
 
 from fastapi import HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from sqlmodel import Session
 
 from .models import Asset, Job
 from .jobs import Generation, JobError
+from .wall_detection import DetectionError, prepare, propose_walls
 from rpg_media.providers.images import ImageRequest
 
 CODEX = 'service/codex'
@@ -27,6 +31,11 @@ class UniverseMapCheck(BaseModel):
 class UniverseMapGeneration(UniverseMapCheck):
     image: ImageRequest
     style_id: StrictStr | None = Field(default='style/world-map', max_length=200)
+
+
+class UniverseWallDetection(UniverseMapCheck):
+    """Image de la carte du codex (16 Mio au plus, comme ses cartes), en base64."""
+    image_base64: StrictStr = Field(min_length=4, max_length=16 * 1024 * 1024 * 4 // 3 + 4)
 
 
 async def universe_map_owner(body, principal, queue, *, generate=False):
@@ -88,3 +97,28 @@ async def universe_map_asset(ident, job_ident, body, principal, queue):
                 or asset.universe_ref != body.universe_ref or asset.mime not in ('image/png', 'image/jpeg')):
             raise HTTPException(404)
         return asset
+
+
+async def detect_universe_walls(body, principal, queue, detector):
+    """Murs et portes proposés sur une carte du codex (CDC Murs, lot 2, MV-2) : rien n'est enregistré, ni ici ni au codex.
+
+    Seul le PC de calcul local détecte (coût nul, à la demande) ; éteint ou occupé, la demande échoue proprement."""
+    await universe_map_owner(body, principal, queue, generate=True)
+    try:
+        image = base64.b64decode(body.image_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422) from None
+    try:
+        analysed, width, height = await run_in_threadpool(prepare, image)
+    except DetectionError as error:
+        raise JobError(str(error)) from None
+    if detector is None:
+        raise JobError('provider_unavailable')
+    busy = await detector.busy()
+    if busy is None:
+        raise JobError('provider_unavailable')
+    if busy:
+        raise JobError('provider_busy')
+    lines = await detector.lines(analysed)
+    proposal = await run_in_threadpool(propose_walls, analysed, lines)
+    return {**proposal, 'width': width, 'height': height, 'provider': detector.name, 'model': detector.model}
