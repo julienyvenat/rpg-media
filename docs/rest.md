@@ -34,6 +34,18 @@ model et cost_estimate en EUR. Un job vocal terminé expose ses segments
 (index, texte, asset_id, URL) uniquement au propriétaire ou au MJ autorisé.
 Aucun prompt image, identité interne ni credential dans la réponse.
 
+`POST /api/v1/jobs/{uuid}/regenerate` exige `media:generate` (CDC « Messages d'erreur guidés », lot 2, ME-12) :
+une image ou une voix de campagne en échec repart en arrière-plan avec la même demande, pour le même propriétaire,
+après contrôle du rôle actuel de l'appelant (propriétaire ou MJ de la campagne) **et** du propriétaire, des quotas et
+du budget comme une soumission. 202, vue du job et header `Location` ; le job en échec expose alors `regenerated_by`.
+Un job abouti ou en cours est rendu tel quel, une regénération déjà en file n'est jamais doublée. Job sans campagne,
+de préparation, de modèle personnel ou délégué : 422 `unsupported_operation` ; job inconnu ou illisible : 404. La
+notification « image prête » est le suivi du nouveau job (`GET /api/v1/jobs/{uuid}?wait_seconds=30`).
+
+`service/table` n'a `media:generate` que pour l'import et la diffusion de la présentation, cette regénération et
+`PATCH /api/v1/assets/{uuid}/visibility` (révéler l'image dont le MJ a demandé la diffusion publique) ; toute autre
+route de génération lui répond 403.
+
 `GET /api/v1/assets/{uuid}` et `/file` exigent `media:read`. Les métadonnées
 n'exposent ni owner_sub, prompt, generation_parameters ou empreinte du job.
 Provenance complète préservée, coût explicite et URL relative de fichier.

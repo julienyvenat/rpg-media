@@ -228,3 +228,42 @@ def test_hub_check_strict_token_directory_and_role_contract(tmp_path):
     with pytest.raises(ValueError,match='Invalid hub origin'):
         HubMembership('http://hub.test',token)
     assert HubMembership('http://127.0.0.1:9',token,development=True)
+
+
+def test_failed_job_regeneration_route(rest):
+    """ME-12 : la table relance une image de campagne en échec ; la notification est le suivi du nouveau job."""
+    client,key,_=rest
+    from rpg_media.providers.images import ProviderError
+    queue=client.app.state.queue
+    original=queue.providers['fake-image']
+    class Down(type(original)):
+        async def generate(self, request):
+            raise ProviderError('provider_unavailable')
+    queue.providers['fake-image']=Down()
+    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:generate')
+    first=client.post('/api/v1/images',json=image_request(),headers=machine).json()
+    asyncio.run(queue.run_one())
+    queue.providers['fake-image']=original
+    ident=first['id'].removeprefix('job/')
+    table=headers(key,sub='service/table',token_use='service',roles=['service'],role='gm',scope='media:generate')
+    assert client.post(f'/api/v1/jobs/{ident}/regenerate').status_code==401
+    assert client.post(f'/api/v1/jobs/{ident}/regenerate',headers=headers(key,role='gm')).status_code==403
+    assert client.post(f'/api/v1/jobs/{ident}/regenerate',
+                       headers=headers(key,sub='user/bob',role='player',scope='media:generate')).status_code==404
+    again=client.post(f'/api/v1/jobs/{ident}/regenerate',headers=table)
+    assert again.status_code==202 and again.json()['status']=='queued' and again.json()['id']!=first['id']
+    assert again.headers['location']=='/api/v1/jobs/'+again.json()['id'].removeprefix('job/')
+    assert again.headers['cache-control']=='no-store' and 'PRIVATE_STORY' not in again.text
+    failed=client.get('/api/v1/jobs/'+ident,headers=headers(key,sub='user/gm',role='gm')).json()
+    assert failed['status']=='failed' and failed['regenerated_by']==again.json()['id']
+    asyncio.run(queue.run_one())
+    done=client.get(again.headers['location']+'?wait_seconds=1',headers=headers(key,sub='user/gm',role='gm')).json()
+    assert done['status']=='done' and len(done['asset_ids'])==1 and 'regenerated_by' not in done
+    # Diffusion publique demandée par le MJ : la table révèle l'image prête, mais ne génère toujours rien elle-même.
+    asset=done['asset_ids'][0].removeprefix('asset/')
+    from uuid import uuid4
+    revealed=client.patch(f'/api/v1/assets/{asset}/visibility',headers=table,
+                          json={'revealed':True,'operation_id':str(uuid4()),'expected_version':1})
+    assert revealed.status_code==200 and revealed.json()['revealed'] is True
+    assert client.post('/api/v1/images',json=image_request(),headers=table).status_code==403
+    assert '/api/v1/jobs/{ident}/regenerate' in client.get('/api/openapi.json').json()['paths']

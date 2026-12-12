@@ -245,3 +245,78 @@ def test_nonblocking_wait_and_single_worker_lock(queue):
         finally:
             await queue.stop()
     run(scenario())
+
+
+def test_failed_job_is_regenerated_in_background_for_its_owner(queue):
+    """ME-12 : une image en échec est regénérée en arrière-plan, avec la même demande, pour le même propriétaire."""
+    calls=[]
+    class Flaky(FakeImageProvider):
+        async def generate(self, request):
+            calls.append(request.prompt)
+            if len(calls)==1:
+                raise ProviderError("provider_unavailable")
+            return await super().generate(request)
+    queue.providers={"fake":Flaky()}
+    owner=principal("service/gm-agents",service=True)
+    first=run(queue.submit(generation(),owner))
+    run(queue.run_one())
+    ident=first.id.removeprefix("job/")
+    assert queue.get(ident,owner).status=="failed"
+    table=principal("service/table",service=True)
+    again=run(queue.regenerate(ident,table))
+    assert again.id!=first.id and again.status=="queued" and again.owner_sub=="service/gm-agents"
+    assert again.request_fingerprint==first.request_fingerprint
+    # Notification : le job en échec désigne sa regénération, et une seconde demande ne la double pas.
+    assert queue.get(ident,owner).request["regenerated_by"]==again.id
+    assert run(queue.regenerate(ident,table)).id==again.id
+    run(queue.run_one())
+    done=queue.get(again.id.removeprefix("job/"),table)
+    assert done.status=="done" and len(done.asset_ids)==1 and calls==["Dragon","Dragon"]
+    # Rien à regénérer pour un job abouti : il est rendu tel quel.
+    assert run(queue.regenerate(again.id.removeprefix("job/"),table)).id==again.id
+
+
+def test_regeneration_keeps_authority_quotas_and_budget(queue):
+    class Broken(BoundedProvider):
+        async def generate(self, request):
+            raise ProviderError("provider_unavailable")
+    queue.providers={"fake":Broken()}
+    queue.limits=Limits(global_eur=Decimal("1"),usd_to_eur=Decimal("1"))
+    first=run(queue.submit(generation(),principal()))
+    run(queue.run_one())
+    ident=first.id.removeprefix("job/")
+    # Lecture seule, joueur, autre campagne : refusés ou introuvables.
+    reader={**principal(),"scope":["media:read"]}
+    with pytest.raises(JobError,match="forbidden"):
+        run(queue.regenerate(ident,reader))
+    for stranger in (principal("user/bob",role="player"),principal("user/bob",campaign="campaign/beta")):
+        with pytest.raises(JobError,match="not_found"):
+            run(queue.regenerate(ident,stranger))
+    # La réservation ambiguë du premier essai reste comptée : pas de second appel sans budget.
+    with pytest.raises(JobError,match="budget_exceeded"):
+        run(queue.regenerate(ident,principal("user/gm")))
+    queue.limits=Limits(global_eur=Decimal("2"),usd_to_eur=Decimal("1"),campaign_per_day=1)
+    with pytest.raises(JobError,match="campaign_quota_exceeded"):
+        run(queue.regenerate(ident,principal("user/gm")))
+    queue.limits=Limits(global_eur=Decimal("2"),usd_to_eur=Decimal("1"))
+    # Le propriétaire n'est plus MJ de la campagne : rien n'est relancé en son nom.
+    async def demoted(identity, campaign):
+        return "player" if identity["sub"]=="user/alice" else await membership(identity, campaign)
+    queue.membership=demoted
+    with pytest.raises(JobError,match="forbidden"):
+        run(queue.regenerate(ident,principal("user/gm")))
+    queue.membership=membership
+    again=run(queue.regenerate(ident,principal("user/gm")))
+    with Session(queue.store.engine) as session:
+        assert session.get(BudgetReservation,again.id).estimated_eur_micros==600000
+
+
+def test_regeneration_refuses_uncampaigned_and_personal_jobs(queue):
+    class Broken(FakeImageProvider):
+        async def generate(self, request):
+            raise ProviderError("provider_unavailable")
+    queue.providers={"fake":Broken()}
+    mine=run(queue.submit(generation(campaign=None),principal(campaign=None)))
+    run(queue.run_one())
+    with pytest.raises(JobError,match="unsupported_operation"):
+        run(queue.regenerate(mine.id.removeprefix("job/"),principal(campaign=None)))

@@ -9,7 +9,7 @@ from pydantic import Field
 from sqlmodel import Session, select
 
 from rpg_media.core.auth import generate_principal, read_principal
-from rpg_media.core.jobs import CampaignPolicyPatch, Generation
+from rpg_media.core.jobs import CampaignPolicyPatch, Generation, JobError
 from rpg_media.core.models import BudgetReservation
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
@@ -79,6 +79,8 @@ def job_view(job,queue):
             "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
             "provider":job.request['provider_name'],"model":job.request['model'],
             "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"}}
+    if job.request.get("regenerated_by"):
+        result["regenerated_by"]=job.request["regenerated_by"]
     if job.request.get("personal_model_id"):
         result["cost_estimate"] = {"amount": None, "currency": "USD", "basis": "unknown"}
     if job.request.get('kind')=='speech':
@@ -284,6 +286,18 @@ def register_routes(app, queue, store):
             raise HTTPException(404)
         response.headers['Cache-Control']='no-store'
         return job_view(result,queue)
+
+    @app.post('/api/v1/jobs/{ident}/regenerate',status_code=202,response_model=JobView,response_model_exclude_unset=True)
+    async def regenerate(ident:UUID,response:Response,principal=Depends(generate_principal)):
+        try:
+            job=await queue.regenerate(str(ident),principal)
+        except JobError as exc:
+            if exc.code=='not_found':
+                raise HTTPException(404) from None
+            raise
+        response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
+        response.headers['Cache-Control']='no-store'
+        return job_view(job,queue)
 
     @app.patch('/api/v1/assets/{ident}/visibility')
     async def set_visibility(ident:UUID,body:VisibilityChange,response:Response,principal=Depends(generate_principal)):

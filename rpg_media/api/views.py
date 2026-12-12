@@ -62,6 +62,8 @@ class JobView(BaseModel):
     model: str
     cost_estimate: CostEstimate
     segments: list[AudioSegment] = Field(default_factory=list)
+    # CDC Messages d'erreur guidés, lot 2 : le job qui regénère ce job en échec.
+    regenerated_by: str | None = None
 
 
 class StyleView(BaseModel):
