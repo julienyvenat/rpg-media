@@ -17,8 +17,8 @@ from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitP
     CharacterRevealedPortraitBatch, CharacterRevealedPortraitBatchProof,
     character_portrait_job, character_portrait_owner, submit_character_portrait, verify_character_portrait,
     verify_character_revealed_portrait, character_revealed_portraits_status)
-from rpg_media.core.universe_maps import (UniverseMapCheck, UniverseMapGeneration, submit_universe_map,
-    universe_map_asset, universe_map_job)
+from rpg_media.core.universe_maps import (UniverseMapCheck, UniverseMapGeneration, UniverseWallDetection,
+    detect_universe_walls, submit_universe_map, universe_map_asset, universe_map_job)
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
@@ -217,6 +217,12 @@ def register_routes(app, queue, store):
             raise HTTPException(404)
         return FileResponse(path, media_type=asset.mime, headers={
             'Cache-Control':'no-store', 'Vary':'Authorization', 'X-Content-Type-Options':'nosniff'})
+
+    @app.post('/api/v1/universe-maps/walls')
+    async def universe_map_walls(body:UniverseWallDetection, response:Response, principal=Depends(generate_principal)):
+        """Murs et portes proposés sur l'image d'une carte du codex (CDC Murs, lot 2) ; rien n'est enregistré."""
+        response.headers['Cache-Control'] = 'no-store'
+        return await detect_universe_walls(body, principal, queue, app.state.wall_detector)
 
     @app.get('/api/v1/personal-models')
     async def personal_list(response:Response,principal=Depends(read_principal)):

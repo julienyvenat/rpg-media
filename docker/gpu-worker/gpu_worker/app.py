@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 LOG = logging.getLogger("gpu_worker")
 SIZES = {(1024, 1024), (1536, 1024), (1024, 1536)}
 MAX_REFERENCE_BYTES = 10 * 1024 * 1024
+MAX_MAP_BYTES = 16 * 1024 * 1024
 
 
 class SpeechBody(BaseModel):
@@ -54,6 +55,11 @@ class ImageBody(BaseModel):
         return self
 
 
+class WallsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image: str = Field(min_length=4, max_length=MAX_MAP_BYTES * 4 // 3 + 4)
+
+
 def gpu_memory() -> tuple[int | None, int | None]:
     """Mémoire de la carte (utilisée, totale) en octets pour la page santé de rpg-media ; sans charger de modèle.
     (None, None) sans torch ou sans CUDA."""
@@ -68,7 +74,8 @@ def gpu_memory() -> tuple[int | None, int | None]:
 
 
 def create_app(backend) -> FastAPI:
-    """`backend` provides models(), design(), clone() returning WAV bytes and image() returning PNG bytes (blocking)."""
+    """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes and walls()
+    returning raw line segments of a map image (blocking)."""
     app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
     lock = threading.Lock()
@@ -109,5 +116,15 @@ def create_app(backend) -> FastAPI:
     async def image(body: ImageBody):
         picture = await exclusive(backend.image, body.prompt, body.width, body.height, body.seed)
         return Response(picture, media_type="image/png")
+
+    @app.post("/walls")
+    async def walls(body: WallsBody):
+        try:
+            picture = base64.b64decode(body.image, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "invalid_image") from None
+        if not picture.startswith(b"\x89PNG") or len(picture) > MAX_MAP_BYTES:
+            raise HTTPException(422, "invalid_image")
+        return {"lines": await exclusive(backend.walls, picture)}
 
     return app

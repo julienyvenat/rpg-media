@@ -13,7 +13,7 @@ RUN apt-get update \
 
 COPY requirements.txt constraints.txt /worker/
 # Deux couches : torch (~1,5 Go) reste en cache si l'installation suivante échoue.
-RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1
+RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
 # Roues uniquement : aucune compilation de paquet source dans l'image.
 RUN pip3 install --only-binary=:all: -c /worker/constraints.txt -r /worker/requirements.txt
 
