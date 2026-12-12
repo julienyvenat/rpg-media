@@ -5,6 +5,8 @@ The server (`gpu-worker/`) runs one job at a time and keeps one model in VRAM; s
 from __future__ import annotations
 
 import base64
+import json
+import math
 from decimal import Decimal
 
 import httpx
@@ -108,3 +110,36 @@ class LocalImageProvider(LocalGpu, ImageProvider):
         data = await self.post("/image", {"prompt": request.prompt, "width": request.width, "height": request.height,
                                           "seed": request.seed or 0})
         return ImageResult(finish_image(data, request), "image/png", self.name, self.model, Decimal("0"), "EUR")
+
+
+class LocalWallDetector(LocalGpu):
+    """Segments bruts d'une image de carte (M-LSD, CDC Murs lot 2) ; rpg_media.core.wall_detection les trie ensuite.
+
+    Pas de repli payant ni distant : PC éteint, le créateur dessine les murs ou réessaie plus tard."""
+    name = "local-walls"
+    model = "m-lsd-large-512"
+    max_lines = 10_000  # M-LSD rend au plus 200 segments par tuile de 512 px, 25 tuiles pour 2 048 px
+
+    async def state(self) -> str:
+        """"ready", "busy" (le PC génère une voix ou une image), "outdated" (serveur sans /walls, à reconstruire) ou
+        "unavailable" (pas de réponse)."""
+        body = await self.health(5.0)
+        if body is None:
+            return "unavailable"
+        if not isinstance(body.get("models"), dict) or "walls" not in body["models"]:
+            return "outdated"
+        return "busy" if body.get("busy") is True else "ready"
+
+    async def lines(self, image: bytes) -> list[list[float]]:
+        data = await self.post("/walls", {"image": base64.b64encode(image).decode()})
+        try:
+            lines = json.loads(data)["lines"]
+            if not isinstance(lines, list) or len(lines) > self.max_lines:
+                raise ValueError
+            for line in lines:
+                if (not isinstance(line, list) or len(line) != 4
+                        or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in line)):
+                    raise ValueError
+        except Exception:
+            raise ProviderError("provider_invalid_response") from None
+        return lines

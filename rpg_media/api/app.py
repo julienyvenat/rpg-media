@@ -23,7 +23,7 @@ from rpg_media.core.live_speech import LiveSpeech, LiveSpeechRequest
 from rpg_media.core.auth import generate_principal
 from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
-from rpg_media.providers.registry import configured_providers
+from rpg_media.providers.registry import configured_providers, local_wall_detector
 from .ambiance import register_ambiance
 from .media import asset_view, register_routes
 from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
@@ -67,6 +67,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
     app.state.store = store
     app.state.identity = identity
     app.state.queue = queue
+    app.state.wall_detector = local_wall_detector()
     # Page santé (lot 1) : `metrics` et journaux seulement pour le collecteur, qui présente ce jeton.
     sante_token = os.environ.get("RPG_SANTE_TOKEN", "")
     version = os.environ.get("RPG_VERSION") or None
@@ -118,7 +119,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         code=exc.code
         if code=='forbidden':
             status=403
-        elif code in ('hub_unavailable','provider_unavailable','personal_models_disabled'):
+        elif code in ('hub_unavailable','provider_unavailable','provider_busy','provider_outdated','provider_failed','personal_models_disabled'):
             status=503
         elif code in ('user_quota_exceeded','campaign_quota_exceeded','budget_exceeded','personal_budget_exceeded','personal_budget_reserved'):
             status=429

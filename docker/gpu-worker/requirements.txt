@@ -6,3 +6,5 @@ soundfile
 pillow
 fastapi>=0.110,<1
 uvicorn>=0.29,<1
+# M-LSD (murs des cartes) : modèle et décodage des segments ; le poids vient de lllyasviel/Annotators.
+controlnet_aux==0.0.10

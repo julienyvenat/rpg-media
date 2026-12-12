@@ -3,7 +3,7 @@ import os
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
-from .local_gpu import LocalImageProvider, LocalSpeechProvider
+from .local_gpu import LocalImageProvider, LocalSpeechProvider, LocalWallDetector
 from .openrouter_speech import OpenRouterSpeechProvider
 from .sound_banks import CatalogSoundBank, FakeSoundBank, FreesoundBank, SoundBanks
 
@@ -88,3 +88,11 @@ def configured_providers():
         if key and model:
             providers[name]=provider(api_key=key,model=model)
     return providers
+
+
+def local_wall_detector():
+    """Détection des murs (CDC Murs, lot 2) sur le PC de calcul local seulement ; None sans MEDIA_LOCAL_GPU_URL."""
+    gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
+    if not gpu:
+        return None
+    return LocalWallDetector(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600")))

@@ -11,13 +11,14 @@ import httpx
 import pytest
 
 from rpg_media.providers.images import ImageRequest, ProviderError
-from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider
+from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider, LocalWallDetector
 from rpg_media.providers.speech import SpeechRequest
 from .test_local_gpu import png
 from .test_piper_speech import wav
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "docker" / "gpu-worker"))
 from gpu_worker.app import create_app  # noqa: E402
+from gpu_worker.backend import TILE, GpuBackend, tiles  # noqa: E402
 
 
 class FakeBackend:
@@ -26,7 +27,7 @@ class FakeBackend:
         self.guard = threading.Lock()
 
     def models(self):
-        return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "loaded": None}
+        return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "walls": "fake-walls", "loaded": None}
 
     def work(self, *call):
         with self.guard:
@@ -50,6 +51,10 @@ class FakeBackend:
     def image(self, prompt, width, height, seed):
         self.work("image", prompt, width, height, seed)
         return png(width, height)
+
+    def walls(self, picture):
+        self.work("walls", picture)
+        return [[1.0, 2.0, 30.0, 2.0]]
 
 
 def test_worker_endpoints_and_validation():
@@ -140,3 +145,75 @@ def test_cancelled_request_keeps_the_card_until_its_job_ends():
             return await client.post("/image", json=body)
 
     assert asyncio.run(scenario()).status_code == 200 and not backend.overlap
+
+
+def test_worker_walls_route_returns_raw_segments():
+    """CDC Murs, lot 2 : POST /walls lit une carte PNG et rend des segments en pixels ; rien d'autre n'est accepté."""
+    backend = FakeBackend()
+    client = TestClient(create_app(backend))
+    map_png = png(64, 48)
+    response = client.post("/walls", json={"image": base64.b64encode(map_png).decode()})
+    assert response.status_code == 200 and response.json() == {"lines": [[1.0, 2.0, 30.0, 2.0]]}
+    assert backend.calls[-1] == ("walls", map_png)
+    for body in ({"image": "!!"}, {"image": base64.b64encode(b"GIF89a....").decode()}, {"image": "aGVsbG8=", "x": 1}, {}):
+        assert client.post("/walls", json=body).status_code == 422, body
+    assert len(backend.calls) == 1
+    failing = TestClient(create_app(FakeBackend(fail=True)))
+    error = failing.post("/walls", json={"image": base64.b64encode(map_png).decode()})
+    assert error.status_code == 500 and "SECRET" not in error.text
+
+
+def test_wall_detector_speaks_the_worker_contract():
+    backend = FakeBackend()
+    detector = LocalWallDetector(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(backend)))
+    assert asyncio.run(detector.state()) == "ready"
+    assert asyncio.run(detector.lines(png(64, 48))) == [[1.0, 2.0, 30.0, 2.0]]
+    failing = LocalWallDetector(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(FakeBackend(fail=True))))
+    with pytest.raises(ProviderError, match="provider_unavailable"):
+        asyncio.run(failing.lines(png(64, 48)))
+
+
+@pytest.mark.parametrize("width, height", [(100, 80), (512, 512), (1500, 1000), (2048, 1529)])
+def test_tiles_cover_the_whole_map_with_overlap(width, height):
+    corners = tiles(width, height)
+    assert len(set(corners)) == len(corners)
+    for x in range(0, width, 7):
+        for y in range(0, height, 7):
+            assert any(cx <= x < cx + TILE and cy <= y < cy + TILE for cx, cy in corners), (x, y)
+    assert all(cx >= 0 and cy >= 0 and (cx + TILE <= width or cx == 0) and (cy + TILE <= height or cy == 0)
+               for cx, cy in corners)
+
+
+def test_backend_reads_every_tile_and_shifts_its_segments(monkeypatch):
+    """GpuBackend.walls sans GPU : torch, numpy et M-LSD simulés ; chaque segment est ramené aux pixels de la carte."""
+    import contextlib
+    import types
+
+    class Pixels:
+        def __init__(self, width, height, x=0, y=0):
+            self.shape, self.origin = (height, width, 3), (x, y)
+
+        def __getitem__(self, key):
+            rows, columns = key
+            return Pixels(min(columns.stop, self.shape[1]) - columns.start, min(rows.stop, self.shape[0]) - rows.start,
+                          columns.start, rows.start)
+
+    seen = []
+
+    def pred_lines(tile, model, shape, score, distance):
+        seen.append(tile.origin)
+        if tile.origin == (0, 0):
+            raise IndexError  # tuile sans segment
+        return [[1.0, 2.0, 3.0, 4.0]]
+
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(
+        array=lambda picture: Pixels(*picture.size), ascontiguousarray=lambda value: value))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(no_grad=contextlib.nullcontext))
+    monkeypatch.setitem(sys.modules, "controlnet_aux", types.ModuleType("controlnet_aux"))
+    monkeypatch.setitem(sys.modules, "controlnet_aux.mlsd", types.ModuleType("controlnet_aux.mlsd"))
+    monkeypatch.setitem(sys.modules, "controlnet_aux.mlsd.utils", types.SimpleNamespace(pred_lines=pred_lines))
+    backend = GpuBackend()
+    backend.load_walls = lambda: "m-lsd"
+    lines = backend.walls(png(1000, 600))
+    assert seen == tiles(1000, 600) == [(0, 0), (448, 0), (488, 0), (0, 88), (448, 88), (488, 88)]
+    assert lines == [[1.0 + x, 2.0 + y, 3.0 + x, 4.0 + y] for x, y in seen if (x, y) != (0, 0)]
