@@ -62,6 +62,10 @@ Cartes d'univers déléguées (CDC « Créer un univers par chat », lot 6) : se
 campagne ; hub vérifié en direct, quotas, budget et modèle approuvé comme pour
 toute génération. Une demande identique retrouve le même job.
 
+Bibliothèque libre de droits du pupitre d'ambiance : `GET /api/v1/library` et
+`GET /api/v1/library/tracks/{slug}/audio` (`media:read`, sans campagne), voir
+[library](library.md).
+
 Murs et portes proposés (CDC « Murs, portes, vision et éclairage », lot 2) : `service/codex` (`media:generate`) appelle
 `POST /api/v1/universe-maps/walls` avec `owner_sub`, `universe_ref` et `image_base64` (PNG, JPEG ou WebP de la carte,
 16 Mio et 40 Mpx au plus). Réponse synchrone `{walls, candidates, detected: {walls, doors}, width, height, provider,

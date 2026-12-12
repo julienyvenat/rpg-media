@@ -14,6 +14,9 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("file", help="fichier JSON créé en 0600, jamais écrasé, pour « rpg-hub import-provider-keys »")
     export.add_argument("--old-key-file", required=True, help="ancienne clé Fernet de rpg-media")
     sub.add_parser("purge-local-keys", help="effacer les anciennes clés chiffrées de rpg-media, après l'import dans le hub")
+    library = sub.add_parser("library", help="bibliothèque libre de droits du pupitre d'ambiance")
+    library.add_argument("action", choices=["fetch"])
+    library.add_argument("directory", nargs="?", help="dossier des fichiers (MEDIA_LIBRARY_DIR par défaut)")
     args = parser.parse_args(argv)
 
     if args.cmd in ("export-provider-keys", "purge-local-keys"):
@@ -47,6 +50,17 @@ def main(argv: list[str] | None = None) -> int:
         from rpg_media.mcp.server import create_mcp
         app=create_app(run_worker=False)
         create_mcp(app.state.queue,app.state.store,app.state.identity,transport='stdio').run('stdio')
+    elif args.cmd == "library":
+        import os
+        from importlib import resources
+        from rpg_media.library import load_library
+        from rpg_media.library.fetch import fetch
+        manifest = os.environ.get("MEDIA_LIBRARY_MANIFEST") or str(resources.files("rpg_media.library") / "library.json")
+        load_library(manifest)  # un manifeste invalide ne télécharge rien
+        directory = args.directory or os.environ.get("MEDIA_LIBRARY_DIR") or \
+            os.path.join(os.environ.get("MEDIA_DATA_DIR", "./var/media"), "library")
+        for ident in fetch(manifest, directory):
+            print(ident)
     return 0
 
 

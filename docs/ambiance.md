@@ -12,6 +12,9 @@ Module `rpg_media/core/ambiance.py` (bibliothèque), exposé en REST (`rpg_media
 
 Tests : `pytest tests/test_ambiance.py`.
 
+Bibliothèque libre de droits du pupitre d'ambiance (musiques et bruitages par ambiance et par style, licences
+tracées) : [library](library.md) ; vérification de Deezer et de Music Assistant : [verification-sources](verification-sources.md).
+
 ## REST
 
 Préfixe `/api/v1/campaigns/{campaign_id}/ambiance` (état **en mémoire du processus**, par campagne, perdu au redémarrage) :
