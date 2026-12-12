@@ -38,12 +38,15 @@ Aucun prompt image, identité interne ni credential dans la réponse.
 une image ou une voix de campagne en échec repart en arrière-plan avec la même demande, pour le même propriétaire,
 après contrôle du rôle actuel de l'appelant (propriétaire ou MJ de la campagne) **et** du propriétaire, des quotas et
 du budget comme une soumission. 202, vue du job et header `Location` ; le job en échec expose alors `regenerated_by`.
-Un job abouti ou en cours est rendu tel quel, une regénération déjà en file n'est jamais doublée. Job sans campagne,
+Un job abouti ou en cours est rendu tel quel, une regénération déjà en file n'est jamais doublée. Corps facultatif
+`{"campaign_ref": "campaign/…"}` : un job d'une autre campagne répond 404 sans rien relancer ; `service/table` doit
+toujours le donner (422 sinon). Job sans campagne,
 de préparation, de modèle personnel ou délégué : 422 `unsupported_operation` ; job inconnu ou illisible : 404. La
 notification « image prête » est le suivi du nouveau job (`GET /api/v1/jobs/{uuid}?wait_seconds=30`).
 
 `service/table` n'a `media:generate` que pour l'import et la diffusion de la présentation, cette regénération et
-`PATCH /api/v1/assets/{uuid}/visibility` (révéler l'image dont le MJ a demandé la diffusion publique) ; toute autre
+`PATCH /api/v1/assets/{uuid}/visibility` (révéler l'image dont le MJ a demandé la diffusion publique, jamais cacher :
+`revealed: false` lui répond 403) ; toute autre
 route de génération lui répond 403.
 
 `GET /api/v1/assets/{uuid}` et `/file` exigent `media:read`. Les métadonnées

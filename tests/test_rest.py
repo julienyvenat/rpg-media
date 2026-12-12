@@ -250,7 +250,10 @@ def test_failed_job_regeneration_route(rest):
     assert client.post(f'/api/v1/jobs/{ident}/regenerate',headers=headers(key,role='gm')).status_code==403
     assert client.post(f'/api/v1/jobs/{ident}/regenerate',
                        headers=headers(key,sub='user/bob',role='player',scope='media:generate')).status_code==404
-    again=client.post(f'/api/v1/jobs/{ident}/regenerate',headers=table)
+    # La table nomme la campagne attendue : sans elle 422, une autre campagne 404, sans rien relancer.
+    assert client.post(f'/api/v1/jobs/{ident}/regenerate',headers=table).status_code==422
+    assert client.post(f'/api/v1/jobs/{ident}/regenerate',headers=table,json={'campaign_ref':'campaign/beta'}).status_code==404
+    again=client.post(f'/api/v1/jobs/{ident}/regenerate',headers=table,json={'campaign_ref':'campaign/alpha'})
     assert again.status_code==202 and again.json()['status']=='queued' and again.json()['id']!=first['id']
     assert again.headers['location']=='/api/v1/jobs/'+again.json()['id'].removeprefix('job/')
     assert again.headers['cache-control']=='no-store' and 'PRIVATE_STORY' not in again.text
@@ -265,5 +268,8 @@ def test_failed_job_regeneration_route(rest):
     revealed=client.patch(f'/api/v1/assets/{asset}/visibility',headers=table,
                           json={'revealed':True,'operation_id':str(uuid4()),'expected_version':1})
     assert revealed.status_code==200 and revealed.json()['revealed'] is True
+    # Elle ne cache jamais rien.
+    assert client.patch(f'/api/v1/assets/{asset}/visibility',headers=table,
+                        json={'revealed':False,'operation_id':str(uuid4()),'expected_version':2}).status_code==403
     assert client.post('/api/v1/images',json=image_request(),headers=table).status_code==403
     assert '/api/v1/jobs/{ident}/regenerate' in client.get('/api/openapi.json').json()['paths']

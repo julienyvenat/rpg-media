@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from rpg_media.core.auth import generate_principal, read_principal
@@ -70,6 +70,12 @@ def asset_view(asset, lang="en", principal=None):
     data['url']=f"/api/v1/assets/{asset.id.removeprefix('asset/')}/file"
     data['display_title']=asset.title.get(lang) or asset.title.get('en')
     return data
+
+
+class Regeneration(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    # Campagne attendue : un job d'une autre campagne répond 404, sans rien relancer.
+    campaign_ref:str|None=Field(default=None,pattern=r'^campaign/[a-zA-Z0-9_-]+$',max_length=200)
 
 
 def job_view(job,queue):
@@ -288,9 +294,13 @@ def register_routes(app, queue, store):
         return job_view(result,queue)
 
     @app.post('/api/v1/jobs/{ident}/regenerate',status_code=202,response_model=JobView,response_model_exclude_unset=True)
-    async def regenerate(ident:UUID,response:Response,principal=Depends(generate_principal)):
+    async def regenerate(ident:UUID,response:Response,body:Regeneration|None=None,principal=Depends(generate_principal)):
+        campaign=body.campaign_ref if body else None
+        # La table relance au nom du MJ d'une seule partie : elle nomme toujours la campagne attendue.
+        if principal.get('sub')=='service/table' and campaign is None:
+            raise HTTPException(422)
         try:
-            job=await queue.regenerate(str(ident),principal)
+            job=await queue.regenerate(str(ident),principal,campaign_ref=campaign)
         except JobError as exc:
             if exc.code=='not_found':
                 raise HTTPException(404) from None
@@ -301,6 +311,9 @@ def register_routes(app, queue, store):
 
     @app.patch('/api/v1/assets/{ident}/visibility')
     async def set_visibility(ident:UUID,body:VisibilityChange,response:Response,principal=Depends(generate_principal)):
+        # La table révèle l'image d'une diffusion publique demandée par le MJ ; elle ne cache jamais rien.
+        if principal.get('sub')=='service/table' and body.revealed is not True:
+            raise HTTPException(403)
         response.headers['Cache-Control']='no-store'
         return await queue.visibility.change(str(ident),body,principal)
 

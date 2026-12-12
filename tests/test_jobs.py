@@ -263,7 +263,9 @@ def test_failed_job_is_regenerated_in_background_for_its_owner(queue):
     ident=first.id.removeprefix("job/")
     assert queue.get(ident,owner).status=="failed"
     table=principal("service/table",service=True)
-    again=run(queue.regenerate(ident,table))
+    with pytest.raises(JobError,match="not_found"):
+        run(queue.regenerate(ident,table,campaign_ref="campaign/beta"))
+    again=run(queue.regenerate(ident,table,campaign_ref="campaign/alpha"))
     assert again.id!=first.id and again.status=="queued" and again.owner_sub=="service/gm-agents"
     assert again.request_fingerprint==first.request_fingerprint
     # Notification : le job en échec désigne sa regénération, et une seconde demande ne la double pas.

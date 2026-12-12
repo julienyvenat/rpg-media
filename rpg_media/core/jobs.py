@@ -619,7 +619,7 @@ class JobQueue:
         if committed_micros(session)+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
             raise JobError("budget_exceeded")
 
-    async def regenerate(self, ident: str, principal: dict) -> Job:
+    async def regenerate(self, ident: str, principal: dict, *, campaign_ref: str | None = None) -> Job:
         """CDC Messages d'erreur guidés, lot 2 (ME-12) : une image ou une voix de campagne en échec est regénérée en
         arrière-plan. La même demande repart pour le même propriétaire, avec l'autorité, les quotas et le budget d'une
         soumission ; le job en échec désigne sa regénération (`regenerated_by`). Un job abouti ou en cours est rendu tel
@@ -627,7 +627,7 @@ class JobQueue:
         if "media:generate" not in principal.get("scope", []):
             raise JobError("forbidden")
         job = await asyncio.to_thread(self.visible, ident, principal)
-        if job is None:
+        if job is None or campaign_ref is not None and job.campaign_ref != campaign_ref:
             raise JobError("not_found")
         if job.status != "failed":
             return job
