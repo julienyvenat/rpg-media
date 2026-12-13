@@ -8,7 +8,10 @@ Les jobs et réservations sont durables dans SQLite. Une transaction
 `BEGIN IMMEDIATE` protège déduplication, quotas glissants sur 24 heures
 et réservation. L'index unique couvre les empreintes non échouées : un
 cache hit renvoie le même job et les mêmes assets sans nouvelle réservation
-ni consommation de quota. Un échec nécessite une nouvelle soumission explicite.
+ni consommation de quota. Un échec nécessite une nouvelle soumission explicite, ou
+`JobQueue.regenerate` (voir [REST](rest.md)) qui relance la même demande pour le même
+propriétaire, avec une nouvelle réservation : la réservation ambiguë de l'essai en échec
+reste comptée.
 
 L'empreinte SHA-256 inclut le propriétaire, la campagne, la provenance
 complète, le prompt original et effectif, l'univers, le style et sa version,

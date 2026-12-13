@@ -54,8 +54,14 @@ def read_principal(principal: dict = Depends(authenticated_principal)) -> dict:
     return principal
 
 
+TABLE_ROUTES = {"/api/v1/presentation-assets", "/api/v1/presentation-assets/{ident}/visibility",
+                "/api/v1/jobs/{ident}/regenerate", "/api/v1/assets/{ident}/visibility"}
+
+
 def generate_principal(request: Request, principal: dict = Depends(authenticated_principal)) -> dict:
-    if principal.get("sub")=="service/table" and request.scope.get("route").path not in {"/api/v1/presentation-assets", "/api/v1/presentation-assets/{ident}/visibility"}:
+    # La table ne génère rien : elle importe et diffuse (présentation), relance une image ou une voix de campagne en
+    # échec et révèle l'image d'un job dont le MJ a demandé la diffusion publique (Messages d'erreur guidés, lot 2).
+    if principal.get("sub")=="service/table" and request.scope.get("route").path not in TABLE_ROUTES:
         raise HTTPException(403)
     try:
         require_scope(principal, "media:generate")

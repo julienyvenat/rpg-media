@@ -593,17 +593,7 @@ class JobQueue:
                 personal_remaining = Decimal(profile.budget_usd) - sum(Decimal(record.actual_usd or '0') for record in records)
                 if personal_remaining <= 0:
                     raise JobError('personal_budget_exceeded')
-            since = datetime.now(timezone.utc)-timedelta(days=1)
-            user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==principal["sub"], Job.created_at>=since)).one()
-            if user_count >= (self.limits.prepare_per_day if prepare else self.limits.user_per_day):
-                raise JobError("user_quota_exceeded")
-            if generation.campaign_ref:
-                count = session.exec(select(func.count()).select_from(Job).where(Job.campaign_ref==generation.campaign_ref, Job.created_at>=since)).one()
-                if count >= self.limits.campaign_per_day:
-                    raise JobError("campaign_quota_exceeded")
-            committed = committed_micros(session)
-            if committed+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
-                raise JobError("budget_exceeded")
+            self.admit(session, principal["sub"], generation.campaign_ref, reserve, prepare=prepare)
             # Outside the fingerprint: the worker reopens the submitting action's context for this job.
             job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint,
                       request={**payload, "request_id": current_request_id()})
@@ -615,6 +605,67 @@ class JobQueue:
             session.commit()
             session.refresh(job)
             return job
+
+    def admit(self, session, owner, campaign, reserve, *, prepare=False):
+        """Quotas glissants sur 24 heures et plafond global, dans la transaction de la soumission."""
+        since = datetime.now(timezone.utc)-timedelta(days=1)
+        user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==owner, Job.created_at>=since)).one()
+        if user_count >= (self.limits.prepare_per_day if prepare else self.limits.user_per_day):
+            raise JobError("user_quota_exceeded")
+        if campaign:
+            count = session.exec(select(func.count()).select_from(Job).where(Job.campaign_ref==campaign, Job.created_at>=since)).one()
+            if count >= self.limits.campaign_per_day:
+                raise JobError("campaign_quota_exceeded")
+        if committed_micros(session)+reserve > self.limits.euros(self.limits.global_eur, "EUR"):
+            raise JobError("budget_exceeded")
+
+    async def regenerate(self, ident: str, principal: dict, *, campaign_ref: str | None = None) -> Job:
+        """CDC Messages d'erreur guidés, lot 2 (ME-12) : une image ou une voix de campagne en échec est regénérée en
+        arrière-plan. La même demande repart pour le même propriétaire, avec l'autorité, les quotas et le budget d'une
+        soumission ; le job en échec désigne sa regénération (`regenerated_by`). Un job abouti ou en cours est rendu tel
+        quel, et une regénération déjà en file n'est jamais doublée."""
+        if "media:generate" not in principal.get("scope", []):
+            raise JobError("forbidden")
+        job = await asyncio.to_thread(self.visible, ident, principal)
+        if job is None or campaign_ref is not None and job.campaign_ref != campaign_ref:
+            raise JobError("not_found")
+        if job.status != "failed":
+            return job
+        payload = job.request
+        if (not job.campaign_ref or payload.get("kind") not in ("image", "speech") or payload.get("personal_model_id")
+                or payload.get("preparation") or "character_delegator" in payload):
+            raise JobError("unsupported_operation")
+        await self.authorize(principal, job.campaign_ref, submitting=True)
+        # Rien n'est relancé au nom d'un propriétaire qui n'a plus son rôle dans la campagne.
+        await self.authorize(payload["identity"], job.campaign_ref)
+        provider = self.providers.get(payload["provider"])
+        if provider is None or (provider.name, provider.model, provider.config_version) != (
+                payload["provider_name"], payload["model"], payload["provider_version"]):
+            raise JobError("provider_configuration_changed")
+        requests = ([SpeechRequest.model_validate(segment) for segment in payload["segments"]]
+                    if payload["kind"] == "speech" else [ImageRequest.model_validate(payload["image"])])
+        reserve = sum(self.limits.euros(provider.cost_upper_bound(request), "USD") for request in requests)
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            failed = session.get(Job, job.id)
+            if failed.status != "failed":
+                return failed
+            existing = session.exec(select(Job).where(Job.request_fingerprint==failed.request_fingerprint,
+                                                      Job.status!="failed")).first()
+            if existing is None:
+                self.admit(session, failed.owner_sub, failed.campaign_ref, reserve)
+                request = {key: value for key, value in payload.items() if key != "regenerated_by"}
+                existing = Job(owner_sub=failed.owner_sub, campaign_ref=failed.campaign_ref,
+                               request_fingerprint=failed.request_fingerprint,
+                               request={**request, "request_id": current_request_id(), "regenerated_from": failed.id})
+                session.add(existing)
+                session.flush()
+                session.add(BudgetReservation(job_id=existing.id, estimated_eur_micros=reserve))
+            failed.request = {**payload, "regenerated_by": existing.id}
+            session.add(failed)
+            session.commit()
+            session.refresh(existing)
+            return existing
 
     async def authorize_character_delegator(self, delegator, campaign):
         # service/characters (portraits) or service/codex (universe maps, never inside a campaign).
@@ -636,6 +687,10 @@ class JobQueue:
     def get(self, ident: str, principal: dict) -> Job | None:
         if "media:read" not in principal.get("scope", []):
             raise JobError("forbidden")
+        return self.visible(ident, principal)
+
+    def visible(self, ident: str, principal: dict) -> Job | None:
+        """Le job, s'il est lisible par ce principal : propriétaire, préparateur ou MJ de sa campagne."""
         try:
             if str(UUID(ident)) != ident:
                 return None
