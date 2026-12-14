@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Ambiances : modes (narration, exploration, combat), tons (calme, tension, mystère, victoire, repos) et lieux (PA-1).
 AMBIANCES = {
@@ -37,6 +37,16 @@ MODES = ("narration", "exploration", "combat")
 # Style joué quand l'univers n'en donne pas : la fiche de direction artistique de l'univers (CDC « Direction artistique
 # par univers », partie « son ») n'existe pas encore ; rpg-table la lira à cet endroit (docs/library.md, « Style »).
 DEFAULT_STYLE = "medieval"
+# Familles de coups (§5.3, « les coups ont leurs bruitages ») : rpg-table joue un bruitage court de la famille à chaque
+# coup résolu (docs/ambiance.md de rpg-table). Un bruitage seulement.
+CUES = {
+    "hit": {"fr": "Coup porté", "en": "Hit"},
+    "miss": {"fr": "Coup manqué", "en": "Miss"},
+    "critical": {"fr": "Coup critique", "en": "Critical hit"},
+    "heal": {"fr": "Soin", "en": "Healing"},
+    "spell": {"fr": "Sort", "en": "Spell"},
+    "burst": {"fr": "Explosion", "en": "Burst"},
+}
 # Licences libres admises : diffusion et usage commercial permis, attribution tracée quand elle est due.
 LICENSES = ("CC0-1.0", "CC-BY-3.0", "CC-BY-4.0")
 
@@ -65,6 +75,13 @@ class Track(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     size_bytes: int = Field(gt=0, le=50 * 1024 * 1024)
     verified_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    cues: tuple[Literal[tuple(CUES)], ...] = ()
+
+    @model_validator(mode="after")
+    def _cues_are_sfx(self):
+        if self.cues and self.kind != "sfx":
+            raise ValueError("cues: sfx only")
+        return self
 
     @property
     def slug(self) -> str:
