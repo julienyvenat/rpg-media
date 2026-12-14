@@ -334,6 +334,197 @@
   "verified_on": "2026-12-03"
  },
  {
+  "id": "track/errigal",
+  "kind": "music",
+  "title": "Errigal",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "narration",
+   "calme"
+  ],
+  "style": "celtique",
+  "duration_seconds": 134,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Errigal\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Errigal », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100239",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Errigal.mp3",
+  "sha256": "cb5add4ac79e6b1acc4ca8747abffe176121f0d1655d2321ade5524b54961678",
+  "size_bytes": 5480960,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/achaidh-cheide",
+  "kind": "music",
+  "title": "Achaidh Cheide",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat",
+   "tension"
+  ],
+  "style": "celtique",
+  "duration_seconds": 134,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Achaidh Cheide\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Achaidh Cheide », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100340",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Achaidh%20Cheide.mp3",
+  "sha256": "414f949be0390135d637791a278350a5e1149456633e03faa8cc6b2249743c32",
+  "size_bytes": 5475031,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/unholy-knight",
+  "kind": "music",
+  "title": "Unholy Knight",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 154,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Unholy Knight\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Unholy Knight », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700052",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Unholy%20Knight.mp3",
+  "sha256": "f78d4a61bcbbcc36cbe32ce7ba6127a0e89e06f6c1d65cc8086480cd2f273d14",
+  "size_bytes": 4941701,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/tempting-secrets",
+  "kind": "music",
+  "title": "Tempting Secrets",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "narration",
+   "calme"
+  ],
+  "style": "epique",
+  "duration_seconds": 182,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Tempting Secrets\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Tempting Secrets », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300038",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Tempting%20Secrets.mp3",
+  "sha256": "cd183a6f2584f079d40d195a67fbf796fe5fe3e9612df376d3a2b6adba9ca404",
+  "size_bytes": 7289336,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/americana",
+  "kind": "music",
+  "title": "Americana",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "exploration",
+   "victoire"
+  ],
+  "style": "epique",
+  "duration_seconds": 202,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Americana\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Americana », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200092",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Americana.mp3",
+  "sha256": "664880bb7368b8b85e362a5dae28338de4e4741205991a0817ceeaabe7366153",
+  "size_bytes": 8090770,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/angevin",
+  "kind": "music",
+  "title": "Angevin",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "narration",
+   "repos"
+  ],
+  "style": "sombre",
+  "duration_seconds": 281,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Angevin\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Angevin », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200110",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Angevin.mp3",
+  "sha256": "425f5febc62aee69761f16eae09158c35fd922a72c0fe8165af51c3a1f8818bf",
+  "size_bytes": 11224420,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/myst-on-the-moor",
+  "kind": "music",
+  "title": "Myst on the Moor",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "exploration",
+   "mystere"
+  ],
+  "style": "sombre",
+  "duration_seconds": 229,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Myst on the Moor\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Myst on the Moor », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600007",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Myst%20on%20the%20Moor.mp3",
+  "sha256": "7f99264bf77e3746f7d63c99e63db77e06aac0a47b37b7a0f053df84e2bb8ac7",
+  "size_bytes": 7331606,
+  "verified_on": "2026-12-14"
+ },
+ {
+  "id": "track/final-battle-of-the-dark-wizards",
+  "kind": "music",
+  "title": "Final Battle of the Dark Wizards",
+  "author": "Kevin MacLeod",
+  "ambiances": [
+   "combat",
+   "tension"
+  ],
+  "style": "sombre",
+  "duration_seconds": 272,
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": {
+   "en": "\"Final Battle of the Dark Wizards\" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 https://creativecommons.org/licenses/by/4.0/",
+   "fr": "« Final Battle of the Dark Wizards », Kevin MacLeod (incompetech.com), sous licence Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/"
+  },
+  "source": "incompetech",
+  "page_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500085",
+  "download_url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Final%20Battle%20of%20the%20Dark%20Wizards.mp3",
+  "sha256": "f4b4321aa1e4b7057c4e06e9c67f4f713d42555d9fec9950b07ec305af25f8dc",
+  "size_bytes": 8694170,
+  "verified_on": "2026-12-14"
+ },
+ {
   "id": "track/tavern-chatter",
   "kind": "sfx",
   "title": "Background chatter tavern",
