@@ -1,5 +1,7 @@
 # rpg-media
 
+[![tests](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml)
+
 Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`).
 Spec validée : [v1](docs/spec-v1.md). Les assets utilisent un fichier de contenu
 adressé par SHA-256 et des métadonnées SQLite. `MEDIA_DATA_DIR` et
