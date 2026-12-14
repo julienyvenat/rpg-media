@@ -19,6 +19,7 @@ invalide empêche le service de démarrer. Chaque piste porte :
 | `duration_seconds`, `title`, `author`, `source`, `page_url` | durée mesurée, œuvre, auteur, banque, page de la piste |
 | `license`, `license_url`, `attribution {en, fr}`, `verified_on` | licence vérifiée à la date indiquée, crédit à afficher |
 | `download_url`, `sha256`, `size_bytes` | fichier exact sur lequel porte la vérification |
+| `cues` | bruitages seulement, facultatif : familles de coups qu'il illustre, parmi `hit` (coup porté), `miss` (coup manqué), `critical` (coup critique), `heal` (soin), `spell` (sort), `burst` (explosion) ; `[]` par défaut |
 
 Licences admises : `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0` (diffusion et usage commercial permis). Une licence NC, ND,
 propriétaire ou absente est refusée par la validation. Les libellés FR/EN des ambiances et des styles sont servis par
@@ -55,7 +56,15 @@ par univers »). Cette fiche n'existe pas encore (YVE-250) : la table joue `defa
 Chaque écran prend alors la première musique de l'ambiance dans ce style, sinon la première de l'ambiance. `nature`
 ne classe que des bruitages.
 
-## Contenu (vérifié le 03/12/2026, musiques des styles ajoutées le 14/12/2026)
+## Bruitages des coups (§5.3)
+
+« Les coups ont leurs bruitages » : à chaque coup résolu, rpg-table joue sur la TV et chez les joueurs à distance un
+bruitage court de la famille du coup (`cues`), dans le style de l'univers s'il y en a un, sinon dans `default_style`,
+sinon le premier de la famille (docs/ambiance.md de rpg-table). Chaque famille a au moins un bruitage de 5 s au plus
+dans le style par défaut (test `test_packaged_library_has_a_short_sfx_for_every_cue`). Pour donner à un univers ses
+propres coups, ajouter des bruitages de son style avec les mêmes `cues`.
+
+## Contenu (vérifié le 03/12/2026, musiques des styles ajoutées le 14/12/2026, bruitages des coups le 14/12/2026)
 
 - **Musiques** : Kevin MacLeod (incompetech.com), CC BY 4.0. Crédit exigé par l'auteur, repris tel quel dans
   `attribution` : `"<Titre>" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0
@@ -99,6 +108,12 @@ style musical a au moins une musique en narration, en exploration et en combat (
 | `track/bonfire` | sfx | [Bonfire](https://freesound.org/people/forfie/sounds/364992/) | forfie | repos | nature | 0:36 | CC0-1.0 |
 | `track/graveyard-wind` | sfx | [Graveyard at night, howling wind](https://freesound.org/people/mistersherlock/sounds/159509/) | mistersherlock | mystere, tension | sombre | 0:50 | CC0-1.0 |
 | `track/sword-against-sword` | sfx | [Sword against sword](https://freesound.org/people/Fenodyrie/sounds/568790/) | Fenodyrie | combat | medieval | 1:19 | CC0-1.0 |
+| `track/sword-hits-the-body` | sfx | [Sword hits the body](https://freesound.org/people/vdovitsky/sounds/411122/) | vdovitsky | combat (hit) | medieval | 0:02 | CC0-1.0 |
+| `track/sword-swing-whoosh` | sfx | [Fantasy Sword Swing Whoosh (Game SFX)](https://freesound.org/people/Assetsmith/sounds/876166/) | Assetsmith | combat (miss) | medieval | 0:01 | CC0-1.0 |
+| `track/samurai-slash` | sfx | [Samurai Slash2](https://freesound.org/people/nekoninja/sounds/512785/) | nekoninja | combat (critical) | medieval | 0:03 | CC0-1.0 |
+| `track/healing-spell-chime` | sfx | [Healing Spell Chime (Fantasy RPG)](https://freesound.org/people/Assetsmith/sounds/876169/) | Assetsmith | combat (heal) | medieval | 0:03 | CC0-1.0 |
+| `track/magic-spell` | sfx | [Magic Spell](https://freesound.org/people/qubodup/sounds/442774/) | qubodup | combat (spell) | medieval | 0:02 | CC0-1.0 |
+| `track/fireball-explosion` | sfx | [Fireball Explosion](https://freesound.org/people/Blankened/sounds/431174/) | Blankened | combat (burst) | medieval | 0:01 | CC0-1.0 |
 
 ## Ajouter une piste
 

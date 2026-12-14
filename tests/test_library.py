@@ -11,7 +11,7 @@ from pydantic import ValidationError
 import pytest
 
 from rpg_media.api.app import create_app
-from rpg_media.library import AMBIANCES, DEFAULT_STYLE, LICENSES, MODES, STYLES, Library, Track, load_library
+from rpg_media.library import AMBIANCES, CUES, DEFAULT_STYLE, LICENSES, MODES, STYLES, Library, Track, load_library
 from rpg_media.library.fetch import FetchError, fetch
 from .test_storage import headers, settings
 
@@ -46,6 +46,17 @@ def test_every_music_style_covers_the_three_modes():
             assert library.tracks(ambiance=mode, style=style, kind="music"), (style, mode)
 
 
+def test_packaged_library_has_a_short_sfx_for_every_cue():
+    # §5.3 : « les coups ont leurs bruitages » ; la table joue un bruitage court par coup résolu, dans le style de l'univers
+    # s'il y en a un, sinon dans le style par défaut.
+    library = load_library()
+    for cue in CUES:
+        found = [t for t in library.tracks(kind="sfx") if cue in t.cues]
+        assert found and any(t.style == DEFAULT_STYLE for t in found), cue
+        assert all(t.duration_seconds <= 5 for t in found), cue
+    assert not [t for t in library.tracks(kind="music") if t.cues]
+
+
 def test_packaged_library_traces_rights_track_by_track():
     for item in load_library().tracks():
         assert item.license in LICENSES and item.license_url.startswith("https://creativecommons.org/")
@@ -57,6 +68,7 @@ def test_packaged_library_traces_rights_track_by_track():
     {"license": ""}, {"license": "CC-BY-NC-4.0"}, {"license": None}, {"attribution": {"en": "x"}},
     {"ambiances": []}, {"ambiances": ["disco"]}, {"style": "jazz"}, {"duration_seconds": 0},
     {"download_url": "http://incompetech.com/a.mp3"}, {"sha256": "abc"}, {"id": "essai"},
+    {"cues": ["explosion"]}, {"cues": ["hit"]},
 ])
 def test_track_without_verified_rights_or_classification_is_rejected(change):
     with pytest.raises(ValidationError):
@@ -142,7 +154,7 @@ def test_cli_fetch_validates_the_manifest_then_downloads(tmp_path, monkeypatch, 
 def rest(settings, tmp_path, monkeypatch):
     content = b"ID3 musique"
     path = manifest(tmp_path, track(content=content),
-                    track(id="track/absente", kind="sfx", ambiances=["taverne"], style="medieval"))
+                    track(id="track/absente", kind="sfx", ambiances=["taverne"], style="medieval", cues=["hit"]))
     library = tmp_path / "library"
     library.mkdir()
     (library / "essai.mp3").write_bytes(content)
@@ -171,6 +183,8 @@ def test_rest_lists_the_library_with_labels_and_availability(rest):
     assert body["default_style"] == DEFAULT_STYLE == "medieval"
     assert items["track/essai"]["source_url"] == "https://cdn.freesound.org/a.mp3"
     assert not items["track/absente"]["available"]
+    # §5.3 : la famille de coup d'un bruitage, que la table joue à chaque coup résolu.
+    assert items["track/absente"]["cues"] == ["hit"] and items["track/essai"]["cues"] == []
     filtered = client.get("/api/v1/library?ambiance=taverne&kind=sfx", headers=headers(key)).json()["items"]
     assert [t["id"] for t in filtered] == ["track/absente"]
     assert client.get("/api/v1/library?ambiance=disco", headers=headers(key)).status_code == 422

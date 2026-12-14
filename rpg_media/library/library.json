@@ -712,5 +712,161 @@
   "sha256": "ccf982cbc3840ba1e685941b9f6553c4d0faf054bac2d82329cc2c6e3bbc5b29",
   "size_bytes": 1808064,
   "verified_on": "2026-12-03"
+ },
+ {
+  "id": "track/sword-hits-the-body",
+  "kind": "sfx",
+  "title": "Sword hits the body",
+  "author": "vdovitsky",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 2,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Sword hits the body\" by vdovitsky (freesound.org), CC0 1.0",
+   "fr": "« Sword hits the body » par vdovitsky (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/vdovitsky/sounds/411122/",
+  "download_url": "https://cdn.freesound.org/previews/411/411122_1424100-hq.mp3",
+  "sha256": "c314bdd106058a5520aac20497a8e3db69c473e7081c6898e90da403bd91fd46",
+  "size_bytes": 24775,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "hit"
+  ]
+ },
+ {
+  "id": "track/sword-swing-whoosh",
+  "kind": "sfx",
+  "title": "Fantasy Sword Swing Whoosh (Game SFX)",
+  "author": "Assetsmith",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 1,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Fantasy Sword Swing Whoosh (Game SFX)\" by Assetsmith (freesound.org), CC0 1.0",
+   "fr": "« Fantasy Sword Swing Whoosh (Game SFX) » par Assetsmith (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/Assetsmith/sounds/876166/",
+  "download_url": "https://cdn.freesound.org/previews/876/876166_19429311-hq.mp3",
+  "sha256": "9079227560d347026cbe5f74e9392e797112432158cfe216e0e9bc4d4e292d33",
+  "size_bytes": 11690,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "miss"
+  ]
+ },
+ {
+  "id": "track/samurai-slash",
+  "kind": "sfx",
+  "title": "Samurai Slash2",
+  "author": "nekoninja",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 3,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Samurai Slash2\" by nekoninja (freesound.org), CC0 1.0",
+   "fr": "« Samurai Slash2 » par nekoninja (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/nekoninja/sounds/512785/",
+  "download_url": "https://cdn.freesound.org/previews/512/512785_4682356-hq.mp3",
+  "sha256": "5c72028f814318d4cdb13ca4310aba1bd9d948b1e9581419aa042f131cb2576b",
+  "size_bytes": 78667,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "critical"
+  ]
+ },
+ {
+  "id": "track/healing-spell-chime",
+  "kind": "sfx",
+  "title": "Healing Spell Chime (Fantasy RPG)",
+  "author": "Assetsmith",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 3,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Healing Spell Chime (Fantasy RPG)\" by Assetsmith (freesound.org), CC0 1.0",
+   "fr": "« Healing Spell Chime (Fantasy RPG) » par Assetsmith (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/Assetsmith/sounds/876169/",
+  "download_url": "https://cdn.freesound.org/previews/876/876169_19429311-hq.mp3",
+  "sha256": "2f280af43d1f286e2485b6644fe3900e089b538e3cbbbf1bcec797a78c5d9ca1",
+  "size_bytes": 58867,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "heal"
+  ]
+ },
+ {
+  "id": "track/magic-spell",
+  "kind": "sfx",
+  "title": "Magic Spell",
+  "author": "qubodup",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 2,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Magic Spell\" by qubodup (freesound.org), CC0 1.0",
+   "fr": "« Magic Spell » par qubodup (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/qubodup/sounds/442774/",
+  "download_url": "https://cdn.freesound.org/previews/442/442774_71257-hq.mp3",
+  "sha256": "3d9742a8e102322273e934547d4604877d102c7a2bc3a9b8ba4384ae25bb337d",
+  "size_bytes": 40074,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "spell"
+  ]
+ },
+ {
+  "id": "track/fireball-explosion",
+  "kind": "sfx",
+  "title": "Fireball Explosion",
+  "author": "Blankened",
+  "ambiances": [
+   "combat"
+  ],
+  "style": "medieval",
+  "duration_seconds": 1,
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution": {
+   "en": "\"Fireball Explosion\" by Blankened (freesound.org), CC0 1.0",
+   "fr": "« Fireball Explosion » par Blankened (freesound.org), CC0 1.0"
+  },
+  "source": "freesound",
+  "page_url": "https://freesound.org/people/Blankened/sounds/431174/",
+  "download_url": "https://cdn.freesound.org/previews/431/431174_6512859-hq.mp3",
+  "sha256": "de9d01525e7b297b3c0188f21715e111cd67c52b3415a8e4722384bb22babe5e",
+  "size_bytes": 27916,
+  "verified_on": "2026-12-14",
+  "cues": [
+   "burst"
+  ]
  }
 ]
