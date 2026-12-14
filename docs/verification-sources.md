@@ -56,3 +56,6 @@ Faisabilité :
 
 Conclusion : **faisable comme option** (sortie son de la pièce de l'hôte, choisie par l'hôte), à concevoir au lot 4
 avec repli automatique sur le lecteur de la plateforme si le serveur ne répond pas. Rien n'est intégré au lot 0.
+
+Lot 4 (14/12/2026) : l'option est intégrée par rpg-table (docs/ambiance.md, « Source musicale ») par l'API HTTP de
+Music Assistant (`POST /api`, jeton Bearer), avec `source_url` de la bibliothèque. Deezer reste non intégré.

@@ -32,6 +32,11 @@ STYLES = {
     "sombre": {"fr": "Sombre", "en": "Dark"},
     "nature": {"fr": "Nature", "en": "Nature"},
 }
+# Modes de la table (PA-1) : chaque style musical a au moins une musique pour chacun (lot 4, PA-4).
+MODES = ("narration", "exploration", "combat")
+# Style joué quand l'univers n'en donne pas : la fiche de direction artistique de l'univers (CDC « Direction artistique
+# par univers », partie « son ») n'existe pas encore ; rpg-table la lira à cet endroit (docs/library.md, « Style »).
+DEFAULT_STYLE = "medieval"
 # Licences libres admises : diffusion et usage commercial permis, attribution tracée quand elle est due.
 LICENSES = ("CC0-1.0", "CC-BY-3.0", "CC-BY-4.0")
 

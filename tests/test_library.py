@@ -11,7 +11,7 @@ from pydantic import ValidationError
 import pytest
 
 from rpg_media.api.app import create_app
-from rpg_media.library import AMBIANCES, LICENSES, STYLES, Library, Track, load_library
+from rpg_media.library import AMBIANCES, DEFAULT_STYLE, LICENSES, MODES, STYLES, Library, Track, load_library
 from rpg_media.library.fetch import FetchError, fetch
 from .test_storage import headers, settings
 
@@ -34,6 +34,16 @@ def test_packaged_library_has_a_music_track_for_every_ambiance():
         assert len(library.tracks(ambiance=ambiance, kind="music")) >= 2, ambiance
     assert {t.style for t in library.tracks()} <= set(STYLES)
     assert len({t.id for t in library.tracks()}) == len(library.tracks())
+
+
+def test_every_music_style_covers_the_three_modes():
+    # Lot 4 (PA-4) : le style de l'univers trouve une musique en narration, en exploration et en combat.
+    library = load_library()
+    styles = {t.style for t in library.tracks(kind="music")}
+    assert DEFAULT_STYLE in styles and {"medieval", "celtique", "epique", "sombre"} <= styles
+    for style in styles:
+        for mode in MODES:
+            assert library.tracks(ambiance=mode, style=style, kind="music"), (style, mode)
 
 
 def test_packaged_library_traces_rights_track_by_track():
@@ -157,6 +167,9 @@ def test_rest_lists_the_library_with_labels_and_availability(rest):
     items = {t["id"]: t for t in body["items"]}
     assert items["track/essai"]["available"] and items["track/essai"]["audio_url"] == "/api/v1/library/tracks/essai/audio"
     assert items["track/essai"]["license"] == "CC0-1.0" and "sha256" not in items["track/essai"]
+    # Lot 4 : style par défaut, et adresse publique d'origine du même fichier (option Music Assistant).
+    assert body["default_style"] == DEFAULT_STYLE == "medieval"
+    assert items["track/essai"]["source_url"] == "https://cdn.freesound.org/a.mp3"
     assert not items["track/absente"]["available"]
     filtered = client.get("/api/v1/library?ambiance=taverne&kind=sfx", headers=headers(key)).json()["items"]
     assert [t["id"] for t in filtered] == ["track/absente"]

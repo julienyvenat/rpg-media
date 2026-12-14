@@ -36,13 +36,26 @@ manifeste ne change pas : le service démarre avec sa bibliothèque, sans résea
 
 | Route | Droit | Effet |
 |---|---|---|
-| `GET /api/v1/library?ambiance=&style=&kind=` | compte authentifié, `media:read` | vocabulaire (`ambiances`, `styles` avec libellés FR/EN) et pistes filtrées, avec `available` et `audio_url` |
+| `GET /api/v1/library?ambiance=&style=&kind=` | compte authentifié, `media:read` | vocabulaire (`ambiances`, `styles` avec libellés FR/EN), `default_style`, et pistes filtrées, avec `available`, `audio_url` et `source_url` |
 | `GET /api/v1/library/tracks/{slug}/audio` | idem | fichier MP3 ; 404 si la piste est inconnue ou pas encore téléchargée |
 
 La bibliothèque est commune à la plateforme : aucune campagne n'est demandée. Le choix de la piste selon la scène,
 les fondus et le ducking relèvent des lots 1 à 3 (rpg-table, rpg-gm-agents).
 
-## Contenu (vérifié le 03/12/2026)
+`source_url` est l'adresse publique d'origine du fichier (incompetech, Freesound), celui dont le sha256 a été vérifié.
+Elle sert à un lecteur hors plateforme qui ne peut pas présenter de jeton, comme Music Assistant (lot 4, PA-12) ; les
+écrans de la table lisent toujours `audio_url`.
+
+## Style (lot 4, PA-4)
+
+Le style musical suit la partie « son » de la fiche de direction artistique de l'univers (CDC « Direction artistique
+par univers »). Cette fiche n'existe pas encore (YVE-250) : la table joue `default_style` (`medieval`) en attendant.
+**Point d'accroche** : quand la fiche aura sa partie « son », elle donnera un style de ce vocabulaire (`medieval`,
+`celtique`, `epique`, `sombre`) et la table le posera dans `state.ambiance.style` (docs/ambiance.md de rpg-table).
+Chaque écran prend alors la première musique de l'ambiance dans ce style, sinon la première de l'ambiance. `nature`
+ne classe que des bruitages.
+
+## Contenu (vérifié le 03/12/2026, musiques des styles ajoutées le 14/12/2026)
 
 - **Musiques** : Kevin MacLeod (incompetech.com), CC BY 4.0. Crédit exigé par l'auteur, repris tel quel dans
   `attribution` : `"<Titre>" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0
@@ -50,7 +63,9 @@ les fondus et le ducking relèvent des lots 1 à 3 (rpg-table, rpg-gm-agents).
   Durées et ISRC tirés du catalogue officiel `incompetech.com/music/royalty-free/pieces.json`.
 - **Bruitages** : Freesound, CC0 1.0 (licence lue sur la page de chaque son), aperçu MP3 haute qualité.
 
-Chaque ambiance a au moins deux musiques (test `test_packaged_library_has_a_music_track_for_every_ambiance`).
+Chaque ambiance a au moins deux musiques (test `test_packaged_library_has_a_music_track_for_every_ambiance`), et chaque
+style musical a au moins une musique en narration, en exploration et en combat (test
+`test_every_music_style_covers_the_three_modes`).
 
 | Piste | Type | Œuvre | Auteur | Ambiances | Style | Durée | Licence |
 |---|---|---|---|---|---|---|---|
@@ -68,6 +83,14 @@ Chaque ambiance a au moins deux musiques (test `test_packaged_library_has_a_musi
 | `track/long-road-ahead` | music | [Long Road Ahead](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100588) | Kevin MacLeod | victoire | epique | 2:26 | CC-BY-4.0 |
 | `track/master-of-the-feast` | music | [Master of the Feast](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1400019) | Kevin MacLeod | taverne, victoire | medieval | 3:48 | CC-BY-4.0 |
 | `track/folk-round` | music | [Folk Round](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100357) | Kevin MacLeod | repos, calme | medieval | 3:04 | CC-BY-4.0 |
+| `track/errigal` | music | [Errigal](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100239) | Kevin MacLeod | narration, calme | celtique | 2:14 | CC-BY-4.0 |
+| `track/achaidh-cheide` | music | [Achaidh Cheide](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100340) | Kevin MacLeod | combat, tension | celtique | 2:14 | CC-BY-4.0 |
+| `track/unholy-knight` | music | [Unholy Knight](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700052) | Kevin MacLeod | combat | medieval | 2:34 | CC-BY-4.0 |
+| `track/tempting-secrets` | music | [Tempting Secrets](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300038) | Kevin MacLeod | narration, calme | epique | 3:02 | CC-BY-4.0 |
+| `track/americana` | music | [Americana](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200092) | Kevin MacLeod | exploration, victoire | epique | 3:22 | CC-BY-4.0 |
+| `track/angevin` | music | [Angevin](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1200110) | Kevin MacLeod | narration, repos | sombre | 4:41 | CC-BY-4.0 |
+| `track/myst-on-the-moor` | music | [Myst on the Moor](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600007) | Kevin MacLeod | exploration, mystere | sombre | 3:49 | CC-BY-4.0 |
+| `track/final-battle-of-the-dark-wizards` | music | [Final Battle of the Dark Wizards](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500085) | Kevin MacLeod | combat, tension | sombre | 4:32 | CC-BY-4.0 |
 | `track/tavern-chatter` | sfx | [Background chatter tavern](https://freesound.org/people/dazzamoo/sounds/651364/) | dazzamoo | taverne | medieval | 1:06 | CC0-1.0 |
 | `track/medieval-village` | sfx | [Medieval village atmosphere](https://freesound.org/people/ramonmineiro/sounds/578072/) | ramonmineiro | exploration, calme | medieval | 0:40 | CC0-1.0 |
 | `track/forest-spring-afternoon` | sfx | [Forest spring afternoon](https://freesound.org/people/bajko/sounds/385280/) | bajko | exploration, calme, repos | nature | 2:17 | CC0-1.0 |

@@ -13,7 +13,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from rpg_media.core.auth import read_principal
-from rpg_media.library import AMBIANCES, STYLES, Track, load_library
+from rpg_media.library import AMBIANCES, DEFAULT_STYLE, STYLES, Track, load_library
 
 
 def vocabulary(values):
@@ -32,12 +32,15 @@ def register_library(app, manifest, directory):
 
     def view(item: Track):
         data = item.model_dump(mode="json", exclude={"sha256", "download_url", "size_bytes"})
-        return {**data, "available": available(item), "audio_url": f"/api/v1/library/tracks/{item.slug}/audio"}
+        # `source_url` : adresse publique d'origine du même fichier (licence libre), pour un lecteur hors plateforme
+        # comme Music Assistant (lot 4, PA-12), qui ne peut pas présenter de jeton de la plateforme.
+        return {**data, "available": available(item), "audio_url": f"/api/v1/library/tracks/{item.slug}/audio",
+                "source_url": item.download_url}
 
     @app.get("/api/v1/library")
     async def catalog(ambiance: Literal[tuple(AMBIANCES)] | None = None, style: Literal[tuple(STYLES)] | None = None,
                       kind: Literal["music", "sfx"] | None = Query(default=None), principal=Depends(read_principal)):
-        return {"ambiances": vocabulary(AMBIANCES), "styles": vocabulary(STYLES),
+        return {"ambiances": vocabulary(AMBIANCES), "styles": vocabulary(STYLES), "default_style": DEFAULT_STYLE,
                 "items": [view(t) for t in library.tracks(ambiance=ambiance, style=style, kind=kind)]}
 
     @app.get("/api/v1/library/tracks/{slug}/audio")
