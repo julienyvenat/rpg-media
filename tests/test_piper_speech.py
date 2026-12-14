@@ -236,6 +236,10 @@ def test_live_speech_route(settings, tmp_path):
         response = client.post("/api/v1/speech/live", json=body, headers=headers(key, role="gm", scope="media:generate"))
         assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"
         assert response.headers["cache-control"] == "no-store" and response.content.startswith(b"RIFF")
+        # Le vrai appelant : l'identité de service de la table (MJ de la campagne), pour la voix lue sur la télé.
+        table = headers(key, sub="service/table", role="gm", scope="media:generate", token_use="service", roles=["service"])
+        spoken = client.post("/api/v1/speech/live", json=body, headers=table)
+        assert spoken.status_code == 200 and spoken.content.startswith(b"RIFF"), spoken.text
         assert client.post("/api/v1/speech/live", json=body, headers=headers(key, role="gm")).status_code == 403
         assert client.post("/api/v1/speech/live", json=body | {"extra": 1}, headers=headers(key, role="gm", scope="media:generate")).status_code == 422
         piper.status = 503
