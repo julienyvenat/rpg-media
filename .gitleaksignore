@@ -1,0 +1,5 @@
+# CDC Intégration continue, lot 2 (CI-7) : base de départ de gitleaks, faux secrets de test déjà dans l'historique
+# (vérifiés un par un le 15/12/2026). N'ajouter ici que des faux secrets ; un nouveau porte plutôt `gitleaks:allow`
+# en commentaire sur sa ligne.
+0a0e53235708fcf4f1b2a8ca8dfdbbdafe8b818b:tests/test_logs_context.py:jwt:28
+3972a9890af1fa777224e9fd4686d1b2718cb258:tests/test_logs_context.py:jwt:28
