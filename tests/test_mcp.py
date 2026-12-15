@@ -209,14 +209,16 @@ def test_explicit_fake_speech_mp3_refused_equally_rest_mcp(rest):
 
 
 def test_mcp_cancel_job_equals_rest(rest):
+    from .test_preparation import service
     client,key,_=rest
-    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:generate')
-    job=tool(client,'generate_image',{'body':image_request(priority='anticipated')},machine)['structuredContent']
+    machine=service(key)
+    body={'image':{'type':'portrait','prompt':'Ambush','width':64,'height':64},'provider':'fake-image',
+          'universe_ref':'codex:universe/coast','priority':'anticipated'}
+    job=tool(client,'generate_image',{'body':body},machine)['structuredContent']
     assert job['priority']=='anticipated'
     ident=job['id'].removeprefix('job/')
     cancelled=tool(client,'cancel_job',{'ident':ident},machine)
     assert not cancelled.get('isError',False),cancelled
-    reader=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:read')
-    assert cancelled['structuredContent']==client.get('/api/v1/jobs/'+ident,headers=reader).json()
+    assert cancelled['structuredContent']==client.get('/api/v1/jobs/'+ident,headers=machine).json()
     assert cancelled['structuredContent']['error_code']=='cancelled'
     assert tool(client,'cancel_job',{'ident':str(uuid4())},machine)['isError']

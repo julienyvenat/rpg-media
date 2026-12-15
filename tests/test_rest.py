@@ -277,19 +277,23 @@ def test_failed_job_regeneration_route(rest):
 
 def test_anticipated_job_route_priority_and_cancel(rest):
     """CDC Accès rapide aux tables, lot 5 : la préparation anticipée passe devant, et s'annule tant qu'elle attend."""
+    from .test_preparation import service
     client,key,_=rest
-    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:generate')
-    ordinary=client.post('/api/v1/images',json=image_request(),headers=machine).json()
+    machine=service(key)
+    prepared=lambda prompt,**extra:{'image':{'type':'portrait','prompt':prompt,'width':64,'height':64},
+                                     'provider':'fake-image','universe_ref':'codex:universe/coast',**extra}
+    ordinary=client.post('/api/v1/images',json=prepared('Crypt'),headers=machine).json()
     assert ordinary['priority']=='normal'
-    ahead=client.post('/api/v1/images',json=image_request(image={'type':'portrait','prompt':'Ambush','width':64,'height':64},
-                                                          priority='anticipated'),headers=machine)
+    ahead=client.post('/api/v1/images',json=prepared('Ambush',priority='anticipated'),headers=machine)
     assert ahead.status_code==202 and ahead.json()['priority']=='anticipated'
-    assert client.post('/api/v1/images',json=image_request(priority='urgent'),headers=machine).status_code==422
+    assert client.post('/api/v1/images',json=prepared('Other',priority='urgent'),headers=machine).status_code==422
+    # Un joueur ou un MJ ne double pas la file.
+    gm=headers(key,sub='user/gm',role='gm',scope='media:generate')
+    assert client.post('/api/v1/images',json=image_request(priority='anticipated'),headers=gm).status_code==403
     ident=ahead.json()['id'].removeprefix('job/')
     assert client.post(f'/api/v1/jobs/{ident}/cancel').status_code==401
-    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=headers(key,sub='user/gm',role='gm',scope='media:read')).status_code==403
-    other=headers(key,sub='user/gm',role='gm',scope='media:generate')
-    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=other).status_code==404  # seul le demandeur annule
+    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=service(key,scope=['media:read'])).status_code==403
+    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=gm).status_code==404  # seul le demandeur annule
     cancelled=client.post(f'/api/v1/jobs/{ident}/cancel',headers=machine)
     assert cancelled.status_code==200 and cancelled.json()['status']=='failed' and cancelled.json()['error_code']=='cancelled'
     assert cancelled.headers['cache-control']=='no-store'

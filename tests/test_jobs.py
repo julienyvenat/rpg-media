@@ -326,42 +326,69 @@ def test_regeneration_refuses_uncampaigned_and_personal_jobs(queue):
 
 # CDC Accès rapide aux tables, lot 5 (ART-15) : génération anticipée prioritaire, annulation de l'improbable.
 
+def preparer(sub="service/gm-agents"):
+    return {"sub":sub,"token_use":"service","scope":["media:read","media:generate","media:prepare"],"campaigns":{}}
+
+
+def prepared(prompt, **kwargs):
+    return Generation(image={"type":"portrait","prompt":prompt,"width":64,"height":64},provider="fake",
+                      universe_ref="codex:universe/coast",**kwargs)
+
+
 def test_anticipated_jobs_are_claimed_before_older_ordinary_jobs(queue):
     ordinary = run(queue.submit(generation("Old tavern"), principal()))
-    anticipated = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
-    later = run(queue.submit(generation("Lighthouse"), principal()))
-    assert anticipated.priority == 1 and ordinary.priority == 0
+    anticipated = run(queue.submit(prepared("Ambush", priority="anticipated"), preparer()))
+    later = run(queue.submit(prepared("Lighthouse"), preparer()))
+    assert anticipated.priority == 1 and ordinary.priority == 0 and later.priority == 0
     assert [queue.claim().id for _ in range(3)] == [anticipated.id, ordinary.id, later.id]
 
 
+def test_only_the_preparation_authority_asks_for_the_anticipated_priority(queue):
+    for who in (principal(), principal(role="player"), principal(sub="service/table", service=True)):
+        with pytest.raises(JobError) as error:
+            run(queue.submit(generation("Jump the queue", priority="anticipated"), who))
+        assert error.value.code == "forbidden"
+
+
 def test_priority_stays_outside_the_fingerprint_and_only_rises(queue):
-    ordinary = run(queue.submit(generation("Crypt"), principal()))
-    raised = run(queue.submit(generation("Crypt", priority="anticipated"), principal()))
+    ordinary = run(queue.submit(prepared("Crypt"), preparer()))
+    raised = run(queue.submit(prepared("Crypt", priority="anticipated"), preparer()))
     assert raised.id == ordinary.id and raised.priority == 1
-    again = run(queue.submit(generation("Crypt"), principal()))
+    again = run(queue.submit(prepared("Crypt"), preparer()))
     assert again.id == ordinary.id and again.priority == 1  # une demande ordinaire ne la fait jamais redescendre
 
 
 def test_owner_cancels_a_queued_anticipated_job_and_its_reservation_is_released(queue):
-    job = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
-    other = principal(sub="user/bob")
-    assert run(queue.cancel(job.id.removeprefix("job/"), other)) is None  # ni propriétaire ni MJ : introuvable
-    cancelled = run(queue.cancel(job.id.removeprefix("job/"), principal()))
+    job = run(queue.submit(prepared("Ambush", priority="anticipated"), preparer()))
+    assert run(queue.cancel(job.id.removeprefix("job/"), preparer("service/codex"))) is None  # autre demandeur
+    assert run(queue.cancel(job.id.removeprefix("job/"), principal())) is None  # MJ d'une campagne : introuvable
+    cancelled = run(queue.cancel(job.id.removeprefix("job/"), preparer()))
     assert cancelled.status == "failed" and cancelled.error_code == "cancelled"
     with Session(queue.store.engine) as session:
         reservation = session.get(BudgetReservation, job.id)
         assert reservation.status == "settled" and reservation.actual_eur_micros == 0
     assert run(queue.run_one()) is False  # rien n'est parti chez le fournisseur
-    fresh = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
+    fresh = run(queue.submit(prepared("Ambush", priority="anticipated"), preparer()))
     assert fresh.id != job.id and fresh.status == "queued"  # redevenu probable : une nouvelle demande repart
 
 
-def test_only_queued_anticipated_jobs_can_be_cancelled(queue):
-    ordinary = run(queue.submit(generation("Crypt"), principal()))
+def test_cancelled_jobs_do_not_count_in_the_daily_quota(queue):
+    queue.limits = replace(queue.limits, prepare_per_day=2)
+    first = run(queue.submit(prepared("One", priority="anticipated"), preparer()))
+    run(queue.cancel(first.id.removeprefix("job/"), preparer()))
+    run(queue.submit(prepared("Two", priority="anticipated"), preparer()))
+    run(queue.submit(prepared("Three", priority="anticipated"), preparer()))
     with pytest.raises(JobError) as error:
-        run(queue.cancel(ordinary.id.removeprefix("job/"), principal()))
+        run(queue.submit(prepared("Four", priority="anticipated"), preparer()))
+    assert error.value.code == "user_quota_exceeded"
+
+
+def test_only_queued_anticipated_jobs_can_be_cancelled(queue):
+    ordinary = run(queue.submit(prepared("Crypt"), preparer()))
+    with pytest.raises(JobError) as error:
+        run(queue.cancel(ordinary.id.removeprefix("job/"), preparer()))
     assert error.value.code == "not_cancellable"
-    anticipated = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
-    assert run(queue.run_one())
-    done = run(queue.cancel(anticipated.id.removeprefix("job/"), principal()))
+    anticipated = run(queue.submit(prepared("Ambush", priority="anticipated"), preparer()))
+    assert run(queue.run_one()) and run(queue.run_one())
+    done = run(queue.cancel(anticipated.id.removeprefix("job/"), preparer()))
     assert done.status == "done" and done.asset_ids  # déjà fait : gardé tel quel (ART-18)

@@ -555,6 +555,8 @@ class JobQueue:
 
     async def submit(self, generation: Generation, principal: dict, *, delegator: dict | None = None) -> Job:
         prepare = await self.authorize(principal, generation.campaign_ref, submitting=True) == "prepare"
+        if generation.priority != "normal" and not prepare:
+            raise JobError("forbidden")  # seule la préparation (service media:prepare) passe devant la file
         if prepare and (generation.personal_model_id or delegator is not None
                         or not UNIVERSE_REF.fullmatch(generation.universe_ref or "")):
             raise JobError("universe_required" if not generation.personal_model_id and delegator is None else "forbidden")
@@ -623,7 +625,10 @@ class JobQueue:
     def admit(self, session, owner, campaign, reserve, *, prepare=False):
         """Quotas glissants sur 24 heures et plafond global, dans la transaction de la soumission."""
         since = datetime.now(timezone.utc)-timedelta(days=1)
-        user_count = session.exec(select(func.count()).select_from(Job).where(Job.owner_sub==owner, Job.created_at>=since)).one()
+        # Une génération anticipée annulée (devenue improbable) ne compte pas : le groupe peut changer de chemin.
+        user_count = session.exec(select(func.count()).select_from(Job).where(
+            Job.owner_sub==owner, Job.created_at>=since,
+            (Job.error_code.is_(None)) | (Job.error_code!="cancelled"))).one()
         if user_count >= (self.limits.prepare_per_day if prepare else self.limits.user_per_day):
             raise JobError("user_quota_exceeded")
         if campaign:

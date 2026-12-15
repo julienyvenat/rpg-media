@@ -14,14 +14,16 @@ propriétaire, avec une nouvelle réservation : la réservation ambiguë de l'es
 reste comptée.
 
 **Priorité** (CDC « Accès rapide aux tables », lot 5, ART-15) : `priority` vaut `normal` (défaut) ou `anticipated`
-(préparation de ce qui arrive bientôt en partie). Le worker, seul sur la carte graphique, prend d'abord les jobs
+(préparation de ce qui arrive bientôt en partie), réservé à l'autorité de préparation (service `media:prepare`,
+voir [préparation](preparation.md)) : tout autre demandeur reçoit `forbidden`, un joueur ne double jamais la file. Le worker, seul sur la carte graphique, prend d'abord les jobs
 anticipés, puis les autres, chacun dans l'ordre d'arrivée. La priorité reste hors de l'empreinte : la demande réelle
 qui suit une demande anticipée retrouve le même job, et une demande anticipée fait passer devant un job ordinaire
 identique encore en file (jamais l'inverse). La voix en direct de la table (`/api/v1/speech/live`) ne passe pas par
 cette file : elle n'attend jamais un job, anticipé ou non. Le service n'a pas de transcription vocale ; quand elle
 arrivera, elle suivra le même chemin direct, devant la file. `JobQueue.cancel` annule un job anticipé devenu
 improbable tant qu'il attend : `failed` / `cancelled`, réservation rendue, rien n'est parti chez le fournisseur ; un job
-déjà en cours ou fait est rendu tel quel, son média reste pour plus tard (ART-18).
+déjà en cours ou fait est rendu tel quel, son média reste pour plus tard (ART-18). Un job annulé ne compte pas dans
+le quota glissant de son demandeur : un groupe qui change de chemin n'épuise pas celui de la préparation.
 
 L'empreinte SHA-256 inclut le propriétaire, la campagne, la provenance
 complète, le prompt original et effectif, l'univers, le style et sa version,

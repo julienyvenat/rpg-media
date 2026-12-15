@@ -35,7 +35,8 @@ model et cost_estimate en EUR. Un job vocal terminé expose ses segments
 Aucun prompt image, identité interne ni credential dans la réponse.
 
 Les corps de `POST /api/v1/images`, `/speech` et `/sounds` acceptent `priority` (`normal` par défaut, ou
-`anticipated` : génération anticipée servie avant les autres, voir [jobs](jobs.md)) ; la vue du job la rend.
+`anticipated` : génération anticipée servie avant les autres, réservée au service de préparation `media:prepare`, 403
+sinon ; voir [jobs](jobs.md)) ; la vue du job la rend.
 `POST /api/v1/jobs/{uuid}/cancel` exige `media:generate` (CDC « Accès rapide aux tables », lot 5) : le demandeur annule
 son job anticipé tant qu'il attend en file (200, `status: failed`, `error_code: cancelled`, réservation rendue). Déjà en
 cours ou fait : rendu tel quel. Job ordinaire : 422 `not_cancellable`. Job inconnu ou d'un autre demandeur : 404.
