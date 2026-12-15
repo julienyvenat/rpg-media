@@ -147,6 +147,15 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return job_view(job,queue)
         return await invoke(ctx,'get_job',operation)
 
+    @server.tool(description='Annuler un job anticipé (priority anticipated) devenu improbable, tant qu’il attend en file : demandeur seulement, réservation rendue ; un job déjà en cours ou fait est rendu tel quel.')
+    async def cancel_job(ident:UUID,ctx:Context) -> CallToolResult:
+        async def operation():
+            job=await queue.cancel(str(ident),principal(ctx,'media:generate'))
+            if job is None:
+                raise HTTPException(404)
+            return job_view(job,queue)
+        return await invoke(ctx,'cancel_job',operation)
+
     @server.tool(description='Lire les métadonnées et URL privée d’un asset par UUID ; mêmes droits/provenance que REST. Aucun prompt secret ou contenu base64. Le fichier exige son propre Bearer.')
     async def get_asset(ident:UUID,ctx:Context,lang:Literal['en','fr']='en') -> CallToolResult:
         async def operation():

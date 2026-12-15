@@ -39,6 +39,8 @@ class Job(SQLModel, table=True):
     request: dict = Field(sa_column=Column(JSON))
     asset_ids: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     error_code: str | None = None
+    # CDC Accès rapide aux tables, lot 5 : 1 = génération anticipée, servie avant les jobs ordinaires (0).
+    priority: int = 0
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

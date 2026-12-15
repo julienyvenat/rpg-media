@@ -322,3 +322,46 @@ def test_regeneration_refuses_uncampaigned_and_personal_jobs(queue):
     run(queue.run_one())
     with pytest.raises(JobError,match="unsupported_operation"):
         run(queue.regenerate(mine.id.removeprefix("job/"),principal(campaign=None)))
+
+
+# CDC Accès rapide aux tables, lot 5 (ART-15) : génération anticipée prioritaire, annulation de l'improbable.
+
+def test_anticipated_jobs_are_claimed_before_older_ordinary_jobs(queue):
+    ordinary = run(queue.submit(generation("Old tavern"), principal()))
+    anticipated = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
+    later = run(queue.submit(generation("Lighthouse"), principal()))
+    assert anticipated.priority == 1 and ordinary.priority == 0
+    assert [queue.claim().id for _ in range(3)] == [anticipated.id, ordinary.id, later.id]
+
+
+def test_priority_stays_outside_the_fingerprint_and_only_rises(queue):
+    ordinary = run(queue.submit(generation("Crypt"), principal()))
+    raised = run(queue.submit(generation("Crypt", priority="anticipated"), principal()))
+    assert raised.id == ordinary.id and raised.priority == 1
+    again = run(queue.submit(generation("Crypt"), principal()))
+    assert again.id == ordinary.id and again.priority == 1  # une demande ordinaire ne la fait jamais redescendre
+
+
+def test_owner_cancels_a_queued_anticipated_job_and_its_reservation_is_released(queue):
+    job = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
+    other = principal(sub="user/bob")
+    assert run(queue.cancel(job.id.removeprefix("job/"), other)) is None  # ni propriétaire ni MJ : introuvable
+    cancelled = run(queue.cancel(job.id.removeprefix("job/"), principal()))
+    assert cancelled.status == "failed" and cancelled.error_code == "cancelled"
+    with Session(queue.store.engine) as session:
+        reservation = session.get(BudgetReservation, job.id)
+        assert reservation.status == "settled" and reservation.actual_eur_micros == 0
+    assert run(queue.run_one()) is False  # rien n'est parti chez le fournisseur
+    fresh = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
+    assert fresh.id != job.id and fresh.status == "queued"  # redevenu probable : une nouvelle demande repart
+
+
+def test_only_queued_anticipated_jobs_can_be_cancelled(queue):
+    ordinary = run(queue.submit(generation("Crypt"), principal()))
+    with pytest.raises(JobError) as error:
+        run(queue.cancel(ordinary.id.removeprefix("job/"), principal()))
+    assert error.value.code == "not_cancellable"
+    anticipated = run(queue.submit(generation("Ambush", priority="anticipated"), principal()))
+    assert run(queue.run_one())
+    done = run(queue.cancel(anticipated.id.removeprefix("job/"), principal()))
+    assert done.status == "done" and done.asset_ids  # déjà fait : gardé tel quel (ART-18)

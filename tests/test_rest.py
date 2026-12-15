@@ -273,3 +273,26 @@ def test_failed_job_regeneration_route(rest):
                         json={'revealed':False,'operation_id':str(uuid4()),'expected_version':2}).status_code==403
     assert client.post('/api/v1/images',json=image_request(),headers=table).status_code==403
     assert '/api/v1/jobs/{ident}/regenerate' in client.get('/api/openapi.json').json()['paths']
+
+
+def test_anticipated_job_route_priority_and_cancel(rest):
+    """CDC Accès rapide aux tables, lot 5 : la préparation anticipée passe devant, et s'annule tant qu'elle attend."""
+    client,key,_=rest
+    machine=headers(key,sub='service/gm-agents',token_use='service',roles=['service'],role='gm',scope='media:generate')
+    ordinary=client.post('/api/v1/images',json=image_request(),headers=machine).json()
+    assert ordinary['priority']=='normal'
+    ahead=client.post('/api/v1/images',json=image_request(image={'type':'portrait','prompt':'Ambush','width':64,'height':64},
+                                                          priority='anticipated'),headers=machine)
+    assert ahead.status_code==202 and ahead.json()['priority']=='anticipated'
+    assert client.post('/api/v1/images',json=image_request(priority='urgent'),headers=machine).status_code==422
+    ident=ahead.json()['id'].removeprefix('job/')
+    assert client.post(f'/api/v1/jobs/{ident}/cancel').status_code==401
+    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=headers(key,sub='user/gm',role='gm',scope='media:read')).status_code==403
+    other=headers(key,sub='user/gm',role='gm',scope='media:generate')
+    assert client.post(f'/api/v1/jobs/{ident}/cancel',headers=other).status_code==404  # seul le demandeur annule
+    cancelled=client.post(f'/api/v1/jobs/{ident}/cancel',headers=machine)
+    assert cancelled.status_code==200 and cancelled.json()['status']=='failed' and cancelled.json()['error_code']=='cancelled'
+    assert cancelled.headers['cache-control']=='no-store'
+    plain=ordinary['id'].removeprefix('job/')
+    refused=client.post(f'/api/v1/jobs/{plain}/cancel',headers=machine)
+    assert refused.status_code==422 and refused.json()['error']['details'][0]['code']=='not_cancellable'

@@ -12,7 +12,7 @@ import json
 import os
 import re
 import time
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -34,6 +34,9 @@ from .personal import PersonalModel, PersonalReservation, credential_cipher, per
 from rpg_media.providers.personal_image import PersonalImageProvider, validate_personal_key
 
 
+PRIORITIES = {"normal": 0, "anticipated": 1}
+
+
 class JobError(ValueError):
     def __init__(self, code):
         self.code = code
@@ -52,6 +55,9 @@ class Generation(BaseModel):
     style_id: str | None = Field(default=None, max_length=200)
     personal_model_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     provenance: dict = Field(default_factory=dict)
+    # CDC Accès rapide aux tables, lot 5 (ART-15) : hors de l'empreinte, une demande anticipée et la demande réelle
+    # qui la suit donnent le même job.
+    priority: Literal["normal", "anticipated"] = "normal"
 
     @model_validator(mode="after")
     def bounded_provenance(self):
@@ -171,6 +177,8 @@ class JobQueue:
             personal_columns = {column["name"] for column in inspect(connection).get_columns("personalreservation")}
             if "observed_usd" not in personal_columns:
                 connection.execute(text("ALTER TABLE personalreservation ADD COLUMN observed_usd VARCHAR"))
+            if "priority" not in {column["name"] for column in inspect(connection).get_columns("job")}:
+                connection.execute(text("ALTER TABLE job ADD COLUMN priority INTEGER NOT NULL DEFAULT 0"))
             connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS active_job_fingerprint ON job(request_fingerprint) WHERE status != 'failed'"))
 
     async def personal_authorize(self, principal):
@@ -578,8 +586,14 @@ class JobQueue:
             await self.authorize(principal, generation.campaign_ref, submitting=True)
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            priority = PRIORITIES[generation.priority]
             existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
             if existing:
+                if existing.status == "queued" and existing.priority < priority:
+                    existing.priority = priority  # une demande anticipée fait passer devant ; rien ne la fait redescendre
+                    session.add(existing)
+                    session.commit()
+                    session.refresh(existing)
                 return existing
             reserve = 0 if personal else sum(self.limits.euros(provider.cost_upper_bound(request), "USD") for request in requests)
             personal_remaining = None
@@ -596,7 +610,7 @@ class JobQueue:
             self.admit(session, principal["sub"], generation.campaign_ref, reserve, prepare=prepare)
             # Outside the fingerprint: the worker reopens the submitting action's context for this job.
             job = Job(owner_sub=principal["sub"], campaign_ref=generation.campaign_ref, request_fingerprint=fingerprint,
-                      request={**payload, "request_id": current_request_id()})
+                      request={**payload, "request_id": current_request_id()}, priority=priority)
             session.add(job)
             session.flush()
             session.add(BudgetReservation(job_id=job.id, estimated_eur_micros=reserve))
@@ -716,10 +730,31 @@ class JobQueue:
                 return job
             await asyncio.sleep(min(0.1, remaining))
 
+    async def cancel(self, ident: str, principal: dict) -> Job | None:
+        """CDC Accès rapide aux tables, lot 5 (ART-15) : le demandeur annule une génération anticipée devenue improbable
+        tant qu'elle attend en file ; rien n'est parti chez le fournisseur, sa réservation est rendue. Un job déjà en
+        cours ou fait est rendu tel quel : son média reste pour plus tard (ART-18)."""
+        if not {"media:generate", "media:prepare"} & set(principal.get("scope", [])):
+            raise JobError("forbidden")
+        job = await asyncio.to_thread(self.visible, ident, principal)
+        if job is None or job.owner_sub != principal["sub"]:
+            return None
+        if job.priority < PRIORITIES["anticipated"]:
+            raise JobError("not_cancellable")
+        with self.store.engine.begin() as connection:
+            # Conditionnel : le worker ne prend que les jobs en file, il ne peut plus réclamer celui-ci.
+            queued = connection.execute(text("UPDATE job SET status = 'failed', error_code = 'cancelled' "
+                                             "WHERE id = :id AND status = 'queued'"), {"id": job.id}).rowcount == 1
+        if queued:
+            await asyncio.to_thread(self.finish, job.id, error="cancelled", release=True)
+        with Session(self.store.engine) as session:
+            return session.get(Job, job.id)
+
     def claim(self):
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            job = session.exec(select(Job).where(Job.status=="queued").order_by(Job.created_at, Job.id)).first()
+            job = session.exec(select(Job).where(Job.status=="queued")
+                               .order_by(Job.priority.desc(), Job.created_at, Job.id)).first()
             if job is None:
                 return None
             job.status="running"
