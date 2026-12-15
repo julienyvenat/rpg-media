@@ -1,6 +1,6 @@
 # rpg-media
 
-[![tests](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml)
+[![tests](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-media/actions/workflows/tests.yml) [![verifications](https://github.com/julienyvenat/rpg-media/actions/workflows/verifications.yml/badge.svg?branch=main)](https://github.com/julienyvenat/rpg-media/actions/workflows/verifications.yml)
 
 Service de la plateforme JDR (dossier racine `/home/julieny/rpg-platform`).
 Spec validée : [v1](docs/spec-v1.md). Les assets utilisent un fichier de contenu
