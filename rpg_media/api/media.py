@@ -84,7 +84,8 @@ def job_view(job,queue):
     result={"id":job.id,"status":job.status,"asset_ids":job.asset_ids,"error_code":job.error_code,
             "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
             "provider":job.request['provider_name'],"model":job.request['model'],
-            "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"}}
+            "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"},
+            "priority":"anticipated" if job.priority else "normal"}
     if job.request.get("regenerated_by"):
         result["regenerated_by"]=job.request["regenerated_by"]
     if job.request.get("personal_model_id"):
@@ -292,6 +293,14 @@ def register_routes(app, queue, store):
             raise HTTPException(404)
         response.headers['Cache-Control']='no-store'
         return job_view(result,queue)
+
+    @app.post('/api/v1/jobs/{ident}/cancel',response_model=JobView,response_model_exclude_unset=True)
+    async def cancel(ident:UUID,response:Response,principal=Depends(generate_principal)):
+        job=await queue.cancel(str(ident),principal)
+        if job is None:
+            raise HTTPException(404)
+        response.headers['Cache-Control']='no-store'
+        return job_view(job,queue)
 
     @app.post('/api/v1/jobs/{ident}/regenerate',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def regenerate(ident:UUID,response:Response,body:Regeneration|None=None,principal=Depends(generate_principal)):

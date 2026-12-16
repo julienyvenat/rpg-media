@@ -105,7 +105,7 @@ def test_stdio_real_protocol_and_safe_unique_invocation_logs(tmp_path):
                 async with ClientSession(reader,writer) as session:
                     await session.initialize()
                     tools=await session.list_tools()
-                    assert {t.name for t in tools.tools}=={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+                    assert {t.name for t in tools.tools}=={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','cancel_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
                     assert not (await session.call_tool('service_info',{})).is_error
                     failed=await session.call_tool('list_styles',{})
                     assert failed.is_error and failed.structured_content['error']['code']=='unauthorized'
@@ -206,3 +206,19 @@ def test_explicit_fake_speech_mp3_refused_equally_rest_mcp(rest):
     assert response.status_code==422 and result['isError']
     assert response.json()['error']==result['structuredContent']['error']
     assert response.json()['error']['details']==[{'code':'unsupported_format'}]
+
+
+def test_mcp_cancel_job_equals_rest(rest):
+    from .test_preparation import service
+    client,key,_=rest
+    machine=service(key)
+    body={'image':{'type':'portrait','prompt':'Ambush','width':64,'height':64},'provider':'fake-image',
+          'universe_ref':'codex:universe/coast','priority':'anticipated'}
+    job=tool(client,'generate_image',{'body':body},machine)['structuredContent']
+    assert job['priority']=='anticipated'
+    ident=job['id'].removeprefix('job/')
+    cancelled=tool(client,'cancel_job',{'ident':ident},machine)
+    assert not cancelled.get('isError',False),cancelled
+    assert cancelled['structuredContent']==client.get('/api/v1/jobs/'+ident,headers=machine).json()
+    assert cancelled['structuredContent']['error_code']=='cancelled'
+    assert tool(client,'cancel_job',{'ident':str(uuid4())},machine)['isError']

@@ -7,7 +7,8 @@ factice et absence de garantie de gratuité/disponibilité. Aucun base64 audio
 ou image retourné.
 
 generate_image et generate_speech prennent `body`, identique au JSON du POST
-REST correspondant. get_job prend ident UUID et wait_seconds 0..30.
+REST correspondant. get_job prend ident UUID et wait_seconds 0..30. cancel_job prend ident UUID :
+annulation d'un job anticipé encore en file, comme `POST /api/v1/jobs/{uuid}/cancel`.
 get_asset prend ident UUID et lang en/fr. list_styles prend universe_ref,
 type, lang, limit 1..200 (défaut 50) et offset >=0.
 

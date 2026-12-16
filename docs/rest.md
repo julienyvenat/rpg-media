@@ -34,6 +34,13 @@ model et cost_estimate en EUR. Un job vocal terminé expose ses segments
 (index, texte, asset_id, URL) uniquement au propriétaire ou au MJ autorisé.
 Aucun prompt image, identité interne ni credential dans la réponse.
 
+Les corps de `POST /api/v1/images`, `/speech` et `/sounds` acceptent `priority` (`normal` par défaut, ou
+`anticipated` : génération anticipée servie avant les autres, réservée au service de préparation `media:prepare`, 403
+sinon ; voir [jobs](jobs.md)) ; la vue du job la rend.
+`POST /api/v1/jobs/{uuid}/cancel` exige `media:generate` (CDC « Accès rapide aux tables », lot 5) : le demandeur annule
+son job anticipé tant qu'il attend en file (200, `status: failed`, `error_code: cancelled`, réservation rendue). Déjà en
+cours ou fait : rendu tel quel. Job ordinaire : 422 `not_cancellable`. Job inconnu ou d'un autre demandeur : 404.
+
 `POST /api/v1/jobs/{uuid}/regenerate` exige `media:generate` (CDC « Messages d'erreur guidés », lot 2, ME-12) :
 une image ou une voix de campagne en échec repart en arrière-plan avec la même demande, pour le même propriétaire,
 après contrôle du rôle actuel de l'appelant (propriétaire ou MJ de la campagne) **et** du propriétaire, des quotas et
