@@ -330,10 +330,12 @@ def register_routes(app, queue, store):
     async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
                type:Literal['portrait','scene','battlemap','cover','map','voice','music']|None=None,
+               revealed:bool|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
         actor = await queue.visibility.read_actor(principal)
-        items,total=store.list(actor,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,limit=limit,offset=offset)
+        items,total=store.list(actor,universe_ref=universe_ref,campaign_ref=campaign_ref,type=type,revealed=revealed,
+                               limit=limit,offset=offset)
         response.headers['Cache-Control']='no-store'
         return {"items":[asset_view(asset,lang,principal) for asset in items],"total":total,"limit":limit,"offset":offset}
 

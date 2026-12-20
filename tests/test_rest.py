@@ -98,6 +98,23 @@ def test_list_filters_visibility_before_count_and_pagination(rest,png):
     assert client.get(url,headers=wrong).json()['total']==0
 
 
+def test_list_revealed_only_for_the_players_journal(rest,png):
+    """CDC Exports PDF, lot 2 : la version joueurs du journal, même demandée par le MJ, n'embarque que les images
+    révélées ; le filtre s'applique après la visibilité, avant le total."""
+    client,key,_=rest
+    store=client.app.state.store
+    for changes in ({'revealed':True}, {}, {'campaign_ref':'campaign/other','revealed':True}):
+        store.create(png,**metadata(**{'campaign_ref':'campaign/alpha','type':'scene',**changes}))
+    gm=headers(key,sub='user/gm',role='gm')
+    url='/api/v1/assets?campaign_ref=campaign/alpha&type=scene'
+    assert client.get(url,headers=gm).json()['total']==2
+    revealed=client.get(url+'&revealed=true',headers=gm).json()
+    assert revealed['total']==1 and [item['revealed'] for item in revealed['items']]==[True]
+    assert client.get(url+'&revealed=false',headers=gm).json()['total']==1
+    assert client.get(url+'&revealed=true',headers=headers(key)).json()['total']==1
+    assert client.get(url+'&revealed=maybe',headers=gm).status_code==422
+
+
 def test_scopes_service_auth_and_validation_are_safe(rest):
     client,key,_=rest
     assert client.post('/api/v1/images',json=image_request()).status_code==401
