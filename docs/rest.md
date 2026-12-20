@@ -67,6 +67,9 @@ battlemap, cover, voice). Pagination items/total/limit/offset, limit 1..200
 (50 par défaut), offset >=0 ; visibilité appliquée en SQL avant total et
 pagination. Joueur : ses assets et ceux révélés dans ses campagnes ; MJ :
 assets de sa campagne ; service : uniquement campagnes gm explicites.
+`revealed=true` (ou `false`) restreint ensuite la liste aux assets révélés (ou non) : le journal de campagne PDF
+version joueurs (CDC Exports PDF, lot 2) la demande ainsi, même pour un MJ, pour n'embarquer que les images montrées aux
+joueurs. Le filtre ne fait que réduire ce que la visibilité laisse voir.
 lang en/fr choisit display_title, avec repli en ; title et provenance
 bilingues sont conservés. Les lectures privées utilisent les claims JWT.
 `GET /api/v1/styles` utilise le même scope et la même pagination ; filtre
