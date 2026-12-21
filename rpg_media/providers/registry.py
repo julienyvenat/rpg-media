@@ -3,7 +3,7 @@ import os
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
-from .local_gpu import LocalImageProvider, LocalSpeechProvider, LocalWallDetector
+from .local_gpu import LocalCutout, LocalImageProvider, LocalSpeechProvider, LocalWallDetector
 from .openrouter_speech import OpenRouterSpeechProvider
 from .sound_banks import CatalogSoundBank, FakeSoundBank, FreesoundBank, SoundBanks
 
@@ -96,3 +96,12 @@ def local_wall_detector():
     if not gpu:
         return None
     return LocalWallDetector(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600")))
+
+
+def local_cutout():
+    """Jeton détouré d'un portrait (CDC identité des PNJ, ID-12) sur le PC de calcul local seulement ; None sans
+    MEDIA_LOCAL_GPU_URL."""
+    gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
+    if not gpu:
+        return None
+    return LocalCutout(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600")))

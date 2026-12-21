@@ -5,7 +5,8 @@ FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    HF_HOME=/cache/huggingface
+    HF_HOME=/cache/huggingface \
+    U2NET_HOME=/cache/u2net
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip sox libsox-fmt-all libsndfile1 ffmpeg \

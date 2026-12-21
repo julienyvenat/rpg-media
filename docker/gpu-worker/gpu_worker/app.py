@@ -60,6 +60,10 @@ class WallsBody(BaseModel):
     image: str = Field(min_length=4, max_length=MAX_MAP_BYTES * 4 // 3 + 4)
 
 
+class CutoutBody(WallsBody):
+    """Portrait PNG à détourer (jeton de la battlemap, CDC identité des PNJ ID-12)."""
+
+
 def gpu_memory() -> tuple[int | None, int | None]:
     """Mémoire de la carte (utilisée, totale) en octets pour la page santé de rpg-media ; sans charger de modèle.
     (None, None) sans torch ou sans CUDA."""
@@ -74,8 +78,8 @@ def gpu_memory() -> tuple[int | None, int | None]:
 
 
 def create_app(backend) -> FastAPI:
-    """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes and walls()
-    returning raw line segments of a map image (blocking)."""
+    """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes, walls()
+    returning raw line segments of a map image and cutout() returning a transparent PNG (blocking)."""
     app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
     lock = threading.Lock()
@@ -91,6 +95,22 @@ def create_app(backend) -> FastAPI:
         except Exception:
             LOG.exception("generation failed")  # never the text or prompt: they can be GM-only
             raise HTTPException(500, "generation_failed") from None
+
+    # rembg runs on the CPU: a cutout never waits for a voice or an image holding the card, one cutout at a time.
+    cutout_lock = threading.Lock()
+
+    def cut(picture):
+        with cutout_lock:
+            return backend.cutout(picture)
+
+    def decoded_png(body):
+        try:
+            picture = base64.b64decode(body.image, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "invalid_image") from None
+        if not picture.startswith(b"\x89PNG") or len(picture) > MAX_MAP_BYTES:
+            raise HTTPException(422, "invalid_image")
+        return picture
 
     @app.get("/health")
     async def health():
@@ -119,12 +139,16 @@ def create_app(backend) -> FastAPI:
 
     @app.post("/walls")
     async def walls(body: WallsBody):
+        return {"lines": await exclusive(backend.walls, decoded_png(body))}
+
+    @app.post("/cutout")
+    async def cutout(body: CutoutBody):
+        picture = decoded_png(body)
         try:
-            picture = base64.b64decode(body.image, validate=True)
-        except (binascii.Error, ValueError):
-            raise HTTPException(422, "invalid_image") from None
-        if not picture.startswith(b"\x89PNG") or len(picture) > MAX_MAP_BYTES:
-            raise HTTPException(422, "invalid_image")
-        return {"lines": await exclusive(backend.walls, picture)}
+            result = await asyncio.to_thread(cut, picture)
+        except Exception:
+            LOG.exception("cutout failed")
+            raise HTTPException(500, "generation_failed") from None
+        return Response(result, media_type="image/png")
 
     return app

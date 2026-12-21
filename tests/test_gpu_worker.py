@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from rpg_media.providers.images import ImageRequest, ProviderError
-from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider, LocalWallDetector
+from rpg_media.providers.local_gpu import LocalCutout, LocalImageProvider, LocalSpeechProvider, LocalWallDetector
 from rpg_media.providers.speech import SpeechRequest
 from .test_local_gpu import png
 from .test_piper_speech import wav
@@ -27,7 +27,8 @@ class FakeBackend:
         self.guard = threading.Lock()
 
     def models(self):
-        return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "walls": "fake-walls", "loaded": None}
+        return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "walls": "fake-walls",
+                "cutout": "fake-cutout", "loaded": None}
 
     def work(self, *call):
         with self.guard:
@@ -55,6 +56,24 @@ class FakeBackend:
     def walls(self, picture):
         self.work("walls", picture)
         return [[1.0, 2.0, 30.0, 2.0]]
+
+    def cutout(self, picture):
+        self.work("cutout", picture)
+        return cutout_png(picture)
+
+
+def cutout_png(picture):
+    """Détourage factice : même taille, bord transparent, centre opaque."""
+    from PIL import Image
+    import io
+    with Image.open(io.BytesIO(picture)) as source:
+        result = source.convert("RGBA")
+    alpha = Image.new("L", result.size, 0)
+    alpha.paste(255, (result.width // 4, result.height // 4, 3 * result.width // 4, 3 * result.height // 4))
+    result.putalpha(alpha)
+    output = io.BytesIO()
+    result.save(output, format="PNG")
+    return output.getvalue()
 
 
 def test_worker_endpoints_and_validation():
@@ -217,3 +236,87 @@ def test_backend_reads_every_tile_and_shifts_its_segments(monkeypatch):
     lines = backend.walls(png(1000, 600))
     assert seen == tiles(1000, 600) == [(0, 0), (448, 0), (488, 0), (0, 88), (448, 88), (488, 88)]
     assert lines == [[1.0 + x, 2.0 + y, 3.0 + x, 4.0 + y] for x, y in seen if (x, y) != (0, 0)]
+
+
+def test_worker_cutout_route_returns_a_transparent_png():
+    """ID-12 : POST /cutout rend le portrait sans fond (PNG avec transparence) ; rien d'autre n'est accepté."""
+    backend = FakeBackend()
+    client = TestClient(create_app(backend))
+    portrait = png(64, 96)
+    response = client.post("/cutout", json={"image": base64.b64encode(portrait).decode()})
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert response.content.startswith(b"\x89PNG") and backend.calls[-1] == ("cutout", portrait)
+    for body in ({"image": "!!"}, {"image": base64.b64encode(b"GIF89a....").decode()}, {"image": "aGVsbG8=", "x": 1}, {}):
+        assert client.post("/cutout", json=body).status_code == 422, body
+    error = TestClient(create_app(FakeBackend(fail=True))).post("/cutout", json={"image": base64.b64encode(portrait).decode()})
+    assert error.status_code == 500 and "SECRET" not in error.text
+
+
+def test_cutout_does_not_wait_for_the_card():
+    """Le détourage tourne sur le processeur : il passe pendant qu'une image occupe la carte."""
+    class Busy(FakeBackend):
+        def cutout(self, picture):
+            return cutout_png(picture)
+
+    backend = Busy(delay=0.5)
+    app = create_app(backend)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gpu") as client:
+            image = asyncio.create_task(client.post("/image", json={"prompt": "p", "width": 1024, "height": 1024}))
+            await asyncio.sleep(0.05)
+            health = (await client.get("/health")).json()
+            cut = await client.post("/cutout", json={"image": base64.b64encode(png(8, 8)).decode()})
+            done_first = not image.done()
+            await image
+            return health, cut, done_first
+
+    health, cut, done_first = asyncio.run(scenario())
+    assert health["busy"] and cut.status_code == 200 and done_first
+
+
+def test_local_cutout_speaks_the_worker_contract():
+    from PIL import Image
+    import io
+    backend = FakeBackend()
+    cutout = LocalCutout(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(backend)))
+    assert asyncio.run(cutout.state()) == "ready"
+    result = asyncio.run(cutout.cutout(png(64, 96)))
+    with Image.open(io.BytesIO(result)) as picture:
+        assert picture.mode == "RGBA" and picture.size == (64, 96) and picture.getpixel((0, 0))[3] == 0
+    failing = LocalCutout(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(FakeBackend(fail=True))))
+    with pytest.raises(ProviderError, match="provider_unavailable"):
+        asyncio.run(failing.cutout(png(8, 8)))
+
+
+def test_local_cutout_reports_an_outdated_worker():
+    class Old(FakeBackend):
+        def models(self):
+            return {"design": "d", "clone": "c", "image": "i", "walls": "w", "loaded": None}
+    old = LocalCutout(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(Old())))
+    assert asyncio.run(old.state()) == "outdated"
+
+
+def test_backend_cutout_keeps_size_and_returns_png(monkeypatch):
+    """GpuBackend.cutout sans rembg : la session est créée une fois, sur le processeur, et l'image sort en PNG RGBA."""
+    from PIL import Image
+    import io
+    created = []
+
+    class Rembg:
+        @staticmethod
+        def new_session(name, providers):
+            created.append((name, providers))
+            return "session"
+
+        @staticmethod
+        def remove(image, session):
+            assert session == "session" and image.mode == "RGB"
+            return image.convert("RGBA")
+
+    monkeypatch.setitem(sys.modules, "rembg", Rembg)
+    backend = GpuBackend()
+    for _ in range(2):
+        with Image.open(io.BytesIO(backend.cutout(png(40, 60)))) as picture:
+            assert picture.format == "PNG" and picture.mode == "RGBA" and picture.size == (40, 60)
+    assert created == [("isnet-general-use", ["CPUExecutionProvider"])]

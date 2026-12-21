@@ -16,6 +16,8 @@ MODELS = {
     "image": os.environ.get("GPU_IMAGE_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5"),
     # M-LSD (détecteur de segments, Apache 2.0) : murs proposés sur une carte, CDC Murs lot 2.
     "walls": os.environ.get("GPU_WALLS_MODEL", "lllyasviel/Annotators/mlsd_large_512_fp32.pth"),
+    # Jeton détouré d'un portrait confirmé (ID-12) : rembg, modèle IS-Net (Apache 2.0), sur le processeur.
+    "cutout": os.environ.get("GPU_CUTOUT_MODEL", "isnet-general-use"),
 }
 LANGUAGES = {"fr": "French", "en": "English"}
 STEPS = int(os.environ.get("GPU_IMAGE_STEPS", "25"))
@@ -27,6 +29,7 @@ class GpuBackend:
     def __init__(self):
         self.kind, self.model = None, None
         self.walls_model = None  # M-LSD (6 Mo) reste chargé à côté du modèle de voix ou d'image : rien à recharger
+        self.cutout_session = None  # rembg (180 Mo, processeur) : chargé au premier jeton, puis gardé
 
     def models(self):
         return {**MODELS, "loaded": self.kind}
@@ -130,6 +133,20 @@ class GpuBackend:
                     continue
                 lines.extend([float(a) + x, float(b) + y, float(c) + x, float(d) + y] for a, b, c, d in found)
         return lines
+
+
+    def cutout(self, picture):
+        """Portrait sans fond (PNG RGBA, même taille) ; sur le processeur, la carte reste au modèle de voix ou d'image."""
+        from PIL import Image
+        from rembg import new_session, remove
+
+        if self.cutout_session is None:
+            self.cutout_session = new_session(MODELS["cutout"], providers=["CPUExecutionProvider"])
+        with Image.open(io.BytesIO(picture)) as source:
+            result = remove(source.convert("RGB"), session=self.cutout_session)
+        output = io.BytesIO()
+        result.convert("RGBA").save(output, format="PNG")
+        return output.getvalue()
 
 
 def tiles(width, height):
