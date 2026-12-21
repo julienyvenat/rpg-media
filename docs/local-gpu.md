@@ -73,6 +73,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /speech` | `{"mode":"design","text","lang","seed","voice_design"}` ou `{"mode":"clone","text","lang","seed","reference_audio" (WAV base64),"reference_text"}` | `audio/wav` |
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
+| `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
 
 Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
 « MJ seul »). rpg-media traduit tout échec en `provider_unavailable`.
@@ -112,6 +113,16 @@ courbes sont à dessiner), les bords de meubles et de tables sont proposés comm
 distinguées. Ordres de grandeur sur le processeur du NAS : 12 à 40 s pour la lecture d'une carte de 2 048 px, 1 à 8 s
 de tri ; quelques secondes sur la GTX 1080. Le poids se télécharge à la première détection (volume `hf-cache`).
 
+## Jeton détouré d'un portrait (CDC identité des PNJ, ID-12)
+
+À la confirmation d'un portrait, le codex demande sa version sans fond (`POST /api/v1/preparation-assets/{id}/token`,
+voir [REST](rest.md)). rpg-media envoie le portrait en PNG à `POST /cutout` ; le serveur le détoure avec **rembg**
+(modèle IS-Net `isnet-general-use`, Apache 2.0, ~180 Mo, téléchargé au premier jeton dans le volume, `/cache/u2net`)
+**sur le processeur** : un jeton n'attend pas une voix ou une image qui occupe la carte, et ne la décharge pas. Un
+détourage à la fois, quelques secondes. Pas de repli distant ni payant : PC absent ou éteint, le portrait reste sans
+jeton (`cutout_unavailable`) ; serveur d'avant ce lot (`/health` sans modèle `cutout`), `cutout_outdated`, reconstruire
+l'image.
+
 ## Tests
 
 - `tests/test_local_gpu.py` : fournisseurs, empreintes, cache, références, repli serveur arrêté (transport simulé).
@@ -119,5 +130,7 @@ de tri ; quelques secondes sur la GTX 1080. Le poids se télécharge à la premi
   tuiles) et contrat de bout en bout avec les fournisseurs de rpg-media.
 - `tests/test_wall_detection.py` : tri des segments sur une carte de test (grille et fantômes écartés, portes trouvées),
   route déléguée au codex (droits, rien d'enregistré, PC absent, éteint ou occupé).
+- `tests/test_portrait_token.py` : un portrait confirmé produit un jeton détouré (PNG transparent de même taille, asset de
+  préparation de l'univers), PC absent ou périmé, réponse invalide, droits.
 
 Le moteur réel (`gpu_worker/backend.py`) n'est exécuté que sur le PC : aucun GPU en CI.

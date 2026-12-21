@@ -143,3 +143,28 @@ class LocalWallDetector(LocalGpu):
         except Exception:
             raise ProviderError("provider_invalid_response") from None
         return lines
+
+
+class LocalCutout(LocalGpu):
+    """Jeton détouré d'un portrait confirmé (rembg, CDC identité des PNJ ID-12) : PNG avec transparence, même taille.
+
+    Pas de repli payant ni distant : PC éteint, le portrait reste sans jeton ; le créateur relance ou envoie le sien."""
+    name = "local-cutout"
+
+    async def state(self) -> str:
+        """"ready", "outdated" (serveur sans /cutout, à reconstruire) ou "unavailable" (pas de réponse). Le détourage
+        tourne sur le processeur : une génération en cours sur la carte ne le retarde pas."""
+        body = await self.health(5.0)
+        if body is None:
+            return "unavailable"
+        if not isinstance(body.get("models"), dict) or "cutout" not in body["models"]:
+            return "outdated"
+        return "ready"
+
+    async def model(self) -> str | None:
+        body = await self.health(5.0)
+        models = (body or {}).get("models")
+        return models.get("cutout") if isinstance(models, dict) and isinstance(models.get("cutout"), str) else None
+
+    async def cutout(self, image: bytes) -> bytes:
+        return await self.post("/cutout", {"image": base64.b64encode(image).decode()})

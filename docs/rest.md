@@ -99,6 +99,18 @@ détection à la fois : absent ou éteint 503 `provider_unavailable`, occupé 50
 503 `provider_outdated`, réponse du PC invalide 503 `provider_failed`, image illisible 422 `map_image_invalid`. Voir
 [GPU local](local-gpu.md#murs-et-portes-proposés-cdc-murs-lot-2).
 
+Jeton détouré d'un portrait (CDC identité des PNJ, ID-12) : `service/codex` (`media:prepare`, hors campagne) appelle
+`POST /api/v1/preparation-assets/{id}/token` avec l'id d'une image de préparation de l'univers (jamais une image de
+campagne). Réponse 201
+`{asset_ref, mime: "image/png", model, token_of}` : un asset de préparation `portrait` de l'univers du portrait, PNG
+RGBA de même taille, fournisseur `local-cutout`, coût nul, jamais lisible par une campagne ni un joueur. Une seconde
+demande rend le même jeton sans redétourer. Seul le PC de calcul local détoure : absent ou éteint 503
+`cutout_unavailable`, serveur à reconstruire 503 `cutout_outdated`, échec du PC 503 `cutout_failed`, réponse qui n'est
+pas un PNG transparent de même taille 502 `cutout_invalid` ; asset audio ou image illisible 422 ; id inconnu, illisible
+ou de campagne 404. Le créateur remplace
+le jeton par son propre fichier avec `POST /api/v1/preparation-assets`. Voir
+[GPU local](local-gpu.md#jeton-détouré-dun-portrait-cdc-identité-des-pnj-id-12).
+
 ## Exécution et configuration
 
 Le lifespan démarre un worker exclusif et le ferme proprement. Budget global

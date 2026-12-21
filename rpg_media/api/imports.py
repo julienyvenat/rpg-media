@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from rpg_media.core.auth import authenticated_principal, generate_principal
 from rpg_media.core.jobs import JobError, preparing
 from rpg_media.core.models import Asset
+from rpg_media.providers.images import ProviderError
 
 MAX_BYTES=8*1024*1024
 
@@ -142,6 +143,55 @@ def attach_imports(app,queue,store):
                 cost_amount=Decimal('0'),lang=lang,provenance={'license':'User-provided','attribution':{'en':credit or title,'fr':credit or title}},
                 generation_parameters={'duration_seconds':duration,'imported':True,'preparation':True})
             return {'asset_ref':'media:'+asset.id,'label':title,'type':kind,'mime':mime}
+
+    cutting=asyncio.Lock()
+
+    @app.post('/api/v1/preparation-assets/{ident}/token',status_code=201)
+    async def preparation_token(ident:UUID,request:Request,principal=Depends(authenticated_principal)):
+        """Portrait sans fond, jeton de la battlemap (CDC identité des PNJ, ID-12), demandé par le codex à la
+        confirmation d'un portrait : fait par le PC de calcul local seulement (rembg, coût nul), sans repli payant.
+        Asset de préparation de l'univers comme le portrait ; une seconde demande rend le même jeton."""
+        if not preparing(principal,None):raise HTTPException(403)
+        try:
+            if await queue.authorize(principal,None)!='prepare':raise HTTPException(403)
+        except JobError as exc:
+            raise HTTPException(503 if exc.code=='hub_unavailable' else 403) from None
+        source=store.get(str(ident),principal)
+        # Seulement une image de préparation de l'univers : jamais une image de campagne lue au titre d'un rôle de MJ.
+        if source is None or source.campaign_ref is not None or source.generation_parameters.get('preparation') is not True:
+            raise HTTPException(404)
+        if not source.mime.startswith('image/'):raise HTTPException(422)
+        cutter=request.app.state.cutout
+        async with cutting:
+            state=await cutter.state() if cutter is not None else 'unavailable'
+            if state!='ready':raise JobError('cutout_outdated' if state=='outdated' else 'cutout_unavailable')
+            model=await cutter.model() or ''
+            token_id='asset/'+str(uuid5(NAMESPACE_URL,'token/'+source.id+'/'+model))
+            with Session(store.engine) as db:old=db.get(Asset,token_id)
+            if old is None:
+                def as_png():
+                    with Image.open(store.blob_path(source)) as picture:
+                        output=io.BytesIO();picture.save(output,format='PNG')
+                        return output.getvalue(),picture.size
+                try:picture,size=await run_in_threadpool(as_png)
+                except Exception:raise HTTPException(422) from None
+                try:result=await cutter.cutout(picture)
+                except ProviderError:raise JobError('cutout_failed') from None
+                def checked():
+                    with Image.open(io.BytesIO(result)) as cut:
+                        if cut.format!='PNG' or cut.size!=size or cut.mode!='RGBA':raise ValueError()
+                        if cut.getextrema()[3][0]==255:raise ValueError()  # rien de transparent : pas détouré
+                    content,_=normalized(result,'image/png')
+                    return content
+                try:content=await run_in_threadpool(checked)
+                except Exception:raise JobError('cutout_invalid') from None
+                old=store.create(content,id=token_id,type='portrait',mime='image/png',
+                    request_fingerprint=hashlib.sha256(('token/'+source.id+'/'+model).encode()).hexdigest(),
+                    universe_ref=source.universe_ref,campaign_ref=None,owner_sub=principal['sub'],title=source.title,
+                    provider=cutter.name,model=model,cost_amount=Decimal('0'),lang=source.lang,
+                    provenance={**source.provenance,'derived_from':'media:'+source.id},
+                    generation_parameters={'preparation':True,'token_of':'media:'+source.id})
+        return {'asset_ref':'media:'+old.id,'mime':old.mime,'model':old.model,'token_of':'media:'+source.id}
 
     from rpg_media.core.visibility import VisibilityChange
     from pydantic import Field
