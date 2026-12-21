@@ -157,7 +157,9 @@ def attach_imports(app,queue,store):
         except JobError as exc:
             raise HTTPException(503 if exc.code=='hub_unavailable' else 403) from None
         source=store.get(str(ident),principal)
-        if source is None:raise HTTPException(404)
+        # Seulement une image de préparation de l'univers : jamais une image de campagne lue au titre d'un rôle de MJ.
+        if source is None or source.campaign_ref is not None or source.generation_parameters.get('preparation') is not True:
+            raise HTTPException(404)
         if not source.mime.startswith('image/'):raise HTTPException(422)
         cutter=request.app.state.cutout
         async with cutting:
@@ -171,13 +173,15 @@ def attach_imports(app,queue,store):
                     with Image.open(store.blob_path(source)) as picture:
                         output=io.BytesIO();picture.save(output,format='PNG')
                         return output.getvalue(),picture.size
-                picture,size=await run_in_threadpool(as_png)
+                try:picture,size=await run_in_threadpool(as_png)
+                except Exception:raise HTTPException(422) from None
                 try:result=await cutter.cutout(picture)
                 except ProviderError:raise JobError('cutout_failed') from None
                 def checked():
+                    with Image.open(io.BytesIO(result)) as cut:
+                        if cut.format!='PNG' or cut.size!=size or cut.mode!='RGBA':raise ValueError()
+                        if cut.getextrema()[3][0]==255:raise ValueError()  # rien de transparent : pas détouré
                     content,_=normalized(result,'image/png')
-                    with Image.open(io.BytesIO(content)) as cut:
-                        if cut.size!=size or cut.mode!='RGBA':raise ValueError()
                     return content
                 try:content=await run_in_threadpool(checked)
                 except Exception:raise JobError('cutout_invalid') from None

@@ -107,6 +107,7 @@ def test_no_token_without_a_working_local_server(rest, cutter, reason):
 @pytest.mark.parametrize("result", [
     lambda image: b"not a png",
     lambda image: cutout_png(_png((10, 10))),  # autre taille que le portrait
+    lambda image: _png((64, 96)),  # même taille mais opaque : rien n'a été détouré
 ])
 def test_invalid_cutout_is_refused(rest, result):
     client, key = rest
@@ -134,3 +135,23 @@ def _png(size):
     buffer = io.BytesIO()
     Image.new("RGB", size, "white").save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def test_a_campaign_image_never_becomes_a_universe_token(rest):
+    """Un service de préparation qui serait aussi MJ d'une campagne ne détoure pas une image de cette campagne."""
+    from decimal import Decimal
+    client, key = rest
+    cutter = client.app.state.cutout = FakeCutout()
+    asset = client.app.state.store.create(_png((64, 96)), type="portrait", mime="image/png", request_fingerprint="x",
+                                          universe_ref=UNIVERSE, campaign_ref="campaign/alpha", owner_sub="user/gm",
+                                          provider="upload", cost_amount=Decimal("0"))
+    import time
+    import jwt
+    now = int(time.time())
+    claims = {"iss": "urn:rpg:dev:local", "aud": "rpg-media", "sub": "service/codex", "roles": ["service"],
+              "token_use": "service", "campaigns": {"campaign/alpha": "gm"}, "scope": CODEX, "jti": str(uuid4()),
+              "iat": now, "nbf": now, "exp": now + 300}
+    both = {"Authorization": "Bearer " + jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key", "typ": "at+jwt"})}
+    ident = asset.id.removeprefix("asset/")
+    assert client.get(f"/api/v1/assets/{ident}", headers=both).status_code == 200  # lisible au titre du rôle de MJ
+    assert token(client, both, ident).status_code == 404 and cutter.calls == []
