@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -181,14 +182,23 @@ class GpuBackend:
                                      capture_output=True, text=True, timeout=MUSIC_TIMEOUT,
                                      cwd=Path(__file__).resolve().parents[1])
             if process.returncode != 0:
-                # Fin de la sortie d'erreur pour le diagnostic, sans le prompt (il peut venir d'une note « MJ seul »).
-                LOG.error("music process failed (code %s): %s", process.returncode,
-                          process.stderr[-3000:].replace(prompt, "[prompt]"))
+                # Seulement le code et le nom de l'exception : la sortie d'ACE-Step peut citer le prompt, même
+                # reformaté ou coupé (il peut venir d'une note « MJ seul »).
+                LOG.error("music process failed (code %s, %s)", process.returncode, exception_name(process.stderr))
                 raise RuntimeError("music process failed")
             result = json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
             if result.get("error") == "loop_not_found":
                 raise LoopNotFound()
             return (Path(out) / "loop.wav").read_bytes(), result
+
+
+def exception_name(stderr):
+    """Nom de la dernière exception d'une trace Python (`RuntimeError`, `torch.OutOfMemoryError`…), jamais son message."""
+    for line in reversed(stderr.splitlines()):
+        match = re.match(r"([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit))\b", line)
+        if match:
+            return match.group(1)
+    return "unknown"
 
 
 def tiles(width, height):

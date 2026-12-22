@@ -24,6 +24,8 @@ SILENCE_DBFS = -50.0
 EDGE_SILENCE_MAX_S = 1.0
 JUMP_DB_MAX = 6.0
 SIMILARITY_MIN = 0.8
+MAX_INTRO_S = 30.0  # début de la boucle cherché dans les 30 premières secondes (introduction sautée)
+CANDIDATES = 8  # points de coupe essayés, du meilleur au moins bon, avant de rendre la main (autre graine)
 
 
 def db(rms: float) -> float:
@@ -64,16 +66,23 @@ def compare(tail, head, sr: int) -> tuple[float, float]:
 
 
 def junction(loop, sr: int) -> dict:
-    """La boucle rejouée de la fin vers le début : silences de bord, saut de niveau, timbre, et saut d'échantillon
-    rapporté au plus grand pas entre deux échantillons voisins du morceau."""
+    """La boucle rejouée de la fin vers le début : silences de bord, saut de niveau, timbre, saut d'échantillon
+    rapporté au plus grand pas entre deux échantillons voisins, et le passage fondu (les XFADE_S premières secondes)
+    comparé à ce qui l'entoure, la fin de la boucle avant lui et la suite du début après lui : niveau (`fade_jump_db`,
+    la bosse d'un fondu à puissance constante sur deux passages corrélés y compris) et timbre (`fade_similarity`)."""
     data = np.asarray(loop, dtype=np.float32)
     data = data if data.ndim == 2 else data[None, :]
     mono = data.mean(axis=0)
     jump, similarity = compare(mono, mono, sr)
     step = float(np.max(np.abs(np.diff(data, axis=1)))) or 1e-9
+    fade = int(XFADE_S * sr)
+    blend, before, after = mono[:fade], mono[-fade:], mono[fade:2 * fade]
+    fade_jump = max(abs(db(rms(blend)) - db(rms(before))), abs(db(rms(blend)) - db(rms(after))))
+    fade_similarity = min(float(np.dot(bands(blend), bands(before))), float(np.dot(bands(blend), bands(after))))
     return {"duration_s": data.shape[1] / sr, "start_silence_s": edge_silence(mono, sr, False),
             "end_silence_s": edge_silence(mono, sr, True), "jump_db": jump, "similarity": similarity,
-            "sample_step": float(np.max(np.abs(data[:, -1] - data[:, 0]))) / step}
+            "sample_step": float(np.max(np.abs(data[:, -1] - data[:, 0]))) / step,
+            "fade_jump_db": fade_jump, "fade_similarity": fade_similarity}
 
 
 def seamless(metrics: dict) -> bool:
@@ -81,44 +90,62 @@ def seamless(metrics: dict) -> bool:
     passage du dernier au premier échantillon n'est pas plus grand qu'un pas ordinaire du morceau."""
     return (metrics["start_silence_s"] <= EDGE_SILENCE_MAX_S and metrics["end_silence_s"] <= EDGE_SILENCE_MAX_S
             and metrics["jump_db"] <= JUMP_DB_MAX and metrics["similarity"] >= SIMILARITY_MIN
-            and metrics["sample_step"] <= 1.0)
+            and metrics["sample_step"] <= 1.0
+            and metrics["fade_jump_db"] <= JUMP_DB_MAX and metrics["fade_similarity"] >= SIMILARITY_MIN)
 
 
 def make_loop(audio, sr: int):
     """`audio` (canaux, échantillons) ou (échantillons,), flottant entre -1 et 1. Rend (boucle, mesures) ou None si
-    aucun point de coupe ne donne une jointure sans coupure (régénérer avec une autre graine). La boucle dure de
-    MIN_LOOP_S à MAX_LOOP_S."""
+    aucune paire (début, coupe) ne donne une jointure sans coupure (régénérer avec une autre graine). La boucle dure de
+    MIN_LOOP_S à MAX_LOOP_S.
+
+    Le début de la boucle est cherché dans les MAX_INTRO_S premières secondes après le silence : une introduction plus
+    douce que la suite (banc du 22/12 : 12 à 20 dB de moins) ne ressemble à aucune fin, on la saute. Pour chaque paire
+    sur une grille de STEP_S, la fin de la boucle doit ressembler à son début (niveau sur 0,5 s, timbre sur 2 s), et la
+    musique qui suit la coupe, celle qui fond dans le début, aussi (niveau et timbre sur 2 s)."""
     data = np.asarray(audio, dtype=np.float32)
     data = data if data.ndim == 2 else data[None, :]
     mono = data.mean(axis=0)
     if not np.all(np.isfinite(mono)):
         return None
-    start = int(edge_silence(mono, sr, False) * sr)
+    first = int(edge_silence(mono, sr, False) * sr)
     end = len(mono) - int(edge_silence(mono, sr, True) * sr)
-    fade, spec = int(XFADE_S * sr), int(SEAM_SPECTRUM_S * sr)
-    head = mono[start:]
-    best = None
-    last = min(end - fade, start + int(MAX_LOOP_S * sr))
-    for cut in range(start + int(MIN_LOOP_S * sr), last + 1, int(STEP_S * sr)):
-        # La coupe tombe dans la musique (ni dans le fondu final ni juste avant) : la suite fond dans le début.
-        if (db(rms(mono[cut - sr:cut])) < SILENCE_DBFS or db(rms(mono[cut:cut + fade])) < SILENCE_DBFS
-                or cut - start < spec):
+    fade, win, step = int(XFADE_S * sr), int(SEAM_WINDOW_S * sr), int(STEP_S * sr)
+    # Mesures précalculées sur la grille : avant et après chaque point.
+    grid = np.arange(first + fade, end - fade + 1, step)
+    if len(grid) == 0:
+        return None
+    before = np.array([db(rms(mono[p - win:p])) for p in grid])
+    after = np.array([db(rms(mono[p:p + win])) for p in grid])
+    after_fade = np.array([db(rms(mono[p:p + fade])) for p in grid])
+    timbre_before = np.array([bands(mono[p - fade:p]) for p in grid])
+    timbre_after = np.array([bands(mono[p:p + fade]) for p in grid])
+    # Le début peut aussi être le premier son (sans les 2 s de mesure « avant », inutiles pour un début).
+    starts = [i for i, p in enumerate(grid) if p - first <= MAX_INTRO_S * sr and after[i] >= SILENCE_DBFS]
+    candidates = []
+    for i in starts:
+        lengths = grid - grid[i]
+        cuts = np.nonzero((lengths >= MIN_LOOP_S * sr) & (lengths <= MAX_LOOP_S * sr)
+                          & (before >= SILENCE_DBFS) & (after_fade >= SILENCE_DBFS))[0]
+        if len(cuts) == 0:
             continue
-        jump, similarity = compare(mono[start:cut], head, sr)
-        if jump <= JUMP_DB_MAX and similarity >= SIMILARITY_MIN:
-            score = similarity - jump / 20
-            if best is None or score > best[0]:
-                best = (score, cut, jump, similarity)
-    if best is None:
-        return None
-    cut = best[1]
-    loop = data[:, start:cut].copy()
+        jump = np.abs(before[cuts] - after[i])
+        similarity = timbre_before[cuts] @ timbre_after[i]
+        jump_after = np.abs(after_fade[cuts] - after_fade[i])
+        similarity_after = timbre_after[cuts] @ timbre_after[i]
+        ok = ((np.maximum(jump, jump_after) <= JUMP_DB_MAX)
+              & (np.minimum(similarity, similarity_after) >= SIMILARITY_MIN))
+        score = similarity + similarity_after - (jump + jump_after) / 20
+        candidates.extend((float(score[k]), int(grid[i]), int(grid[cuts[k]])) for k in np.nonzero(ok)[0])
     t = np.linspace(0, np.pi / 2, fade, endpoint=False, dtype=np.float32)
-    loop[:, :fade] = data[:, cut:cut + fade] * np.cos(t) + data[:, start:start + fade] * np.sin(t)
-    metrics = junction(loop, sr)
-    if not seamless(metrics):
-        return None
-    return loop, {**metrics, "start_s": start / sr, "cut_s": cut / sr}
+    # Les meilleures paires d'abord ; la première dont la boucle passe la vérification de la jointure est gardée.
+    for _, start, cut in sorted(candidates, reverse=True)[:CANDIDATES]:
+        loop = data[:, start:cut].copy()
+        loop[:, :fade] = data[:, cut:cut + fade] * np.cos(t) + data[:, start:start + fade] * np.sin(t)
+        metrics = junction(loop, sr)
+        if seamless(metrics):
+            return loop, {**metrics, "start_s": start / sr, "cut_s": cut / sr}
+    return None
 
 
 def wav(loop, sr: int) -> bytes:

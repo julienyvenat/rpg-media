@@ -77,7 +77,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
 
 Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
-« MJ seul »). rpg-media traduit tout échec en `provider_unavailable`.
+« MJ seul »). rpg-media traduit tout échec en `provider_unavailable`, sauf le 409 `loop_not_found` de `/music`.
 
 Lancement sur le PC Windows (Docker Desktop + WSL2, comme le banc) :
 

@@ -398,7 +398,10 @@ def music_process(tmp_path, result, *, code=0, loop=b"RIFF-loop"):
         f"pathlib.Path({str(tmp_path / 'seen.json')!r}).write_text(json.dumps(job))\n"
         f"(out / 'result.json').write_text({json.dumps(result)!r})\n"
         f"(out / 'loop.wav').write_bytes({loop!r})\n"
-        f"print('ACE-Step: ' + job['prompt'], file=sys.stderr)\n"
+        # Le prompt cité tel quel, coupé en deux lignes, puis dans le message de l'exception.
+        "print('ACE-Step: ' + job['prompt'] + ' ' + job['prompt'][:5] + chr(10) + job['prompt'][5:], file=sys.stderr)\n"
+        "print('Traceback (most recent call last):', file=sys.stderr)\n"
+        "print('torch.OutOfMemoryError: ' + job['prompt'], file=sys.stderr)\n"
         f"sys.exit({code})\n")
     return [sys.executable, str(script)]
 
@@ -419,7 +422,8 @@ def test_backend_runs_music_in_a_separate_process_after_unloading(tmp_path, monk
         backend.music("forest", None, 1, command=music_process(tmp_path, {"error": "loop_not_found"}))
     with pytest.raises(RuntimeError):
         backend.music("SECRET_PROMPT", None, 1, command=music_process(tmp_path, {}, code=3))
-    assert "music process failed" in caplog.text and "SECRET_PROMPT" not in caplog.text
+    assert "music process failed (code 3, torch.OutOfMemoryError)" in caplog.text
+    assert "SECRET" not in caplog.text and "PROMPT" not in caplog.text
 
 
 def test_music_process_tries_another_seed_before_giving_up(tmp_path):

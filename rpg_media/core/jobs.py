@@ -836,13 +836,13 @@ class JobQueue:
             session.commit()
 
     def requeue(self, ident):
-        """Partie en cours : le job musique repart en file, sans rien publier ; il sera repris plus tard."""
+        """Job musique en attente (partie en cours, job prioritaire arrivé, worker arrêté) : il repart en file avec ses
+        versions déjà faites et reprend à la suivante."""
         with Session(self.store.engine) as session:
             job = session.get(Job, ident)
             job.status, job.updated_at = "queued", datetime.now(timezone.utc)
             session.add(job)
             session.commit()
-        self.background_hold = time.monotonic() + MUSIC_HOLD_SECONDS
 
     async def run_one(self):
         job=await asyncio.to_thread(self.claim, time.monotonic() >= self.background_hold)
@@ -990,6 +990,9 @@ class JobQueue:
             assets=await asyncio.to_thread(self.store.create_many,entries)
             await asyncio.to_thread(self.finish,job.id,assets=assets,actual=actual,personal_actual=personal_actual)
         except asyncio.CancelledError:
+            if job.request.get("kind")=="music":
+                await asyncio.to_thread(self.requeue,job.id)  # gratuit et sans effet de bord : il reprendra
+                raise
             # No automatic replay of an interrupted, possibly billable call.
             await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual,personal_actual=personal_actual)
             raise
@@ -1045,26 +1048,35 @@ class JobQueue:
         return await asyncio.to_thread(self.store.create_many,[entry])
 
     async def music_assets(self, job, payload, provider):
-        """Les versions d'une demande de musique (MG-6), publiées ensemble ; None si une partie a commencé (report).
+        """Les versions d'une demande de musique (MG-6) ; None si le job doit attendre (report).
 
-        Sur le PC de calcul, chaque version attend qu'aucune partie ne soit en cours (MG-3) et que le serveur réponde
-        (PC éteint : échec rapide, la bibliothèque libre reste la source)."""
+        Chaque version finie devient un asset tout de suite et reste acquise (`music_done` dans la demande) : avant chaque
+        version, le job cède la place à un job voix, image ou son arrivé entre-temps (dernière priorité, MG-3), et sur le
+        PC de calcul il attend qu'aucune partie ne soit en cours ; il repart en file et reprend à la version suivante.
+        PC éteint : échec rapide, la bibliothèque libre reste la source."""
         request=MusicRequest.model_validate(payload["music"])
         local=isinstance(provider,LocalMusicProvider)
-        entries=[]
-        skipped=0
+        done={index:ident for index,ident in payload.get("music_done",[])}
         for index,seed in enumerate(request.seeds()):
+            if index in done:
+                continue
+            if await asyncio.to_thread(self.foreground_waiting):
+                return None
             if local and not await self.game_activity.free():
+                self.background_hold=time.monotonic()+MUSIC_HOLD_SECONDS
                 return None
             await self.authorize(payload["identity"],job.campaign_ref)
-            if local and not await provider.available():
-                raise ProviderError("provider_unavailable")
             try:
+                if local and not await provider.available():
+                    raise ProviderError("provider_unavailable")
                 result=await self.measured(job,provider.generate(request,seed=seed))
             except ProviderError as exc:
                 if exc.code != "loop_not_found":
+                    if sum(1 for ident in done.values() if ident) >= 2:
+                        break  # deux versions déjà faites : on les propose plutôt que d'échouer
                     raise
-                skipped+=1  # même après une seconde graine : la version manque, les autres restent proposées
+                done[index]=None  # même après une seconde graine : la version manque, les autres restent proposées
+                await asyncio.to_thread(self.record_music,job.id,done)
                 continue
             if result.provider!=provider.name or result.model!=provider.model or result.cost_amount!=0:
                 raise JobError("provider_contract_violation")
@@ -1075,20 +1087,39 @@ class JobQueue:
                         "seed":result.seed,"scene_ref":request.scene_ref,"style":request.style,
                         "duration_seconds":duration,"loop":result.loop}
             provenance={**payload["provenance"],"source":provider.source,"license":provider.license}
-            entries.append((result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
+            entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
                 owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],
                 prompt=request.description,provider=result.provider,model=result.model,lang=request.lang,
                 title={"en":title,"fr":title},cost_amount=Decimal("0"),cost_currency="EUR",provenance=provenance,
-                generation_parameters=parameters)))
-        if len(entries) < 2:
+                generation_parameters=parameters))
+            done[index]=(await asyncio.to_thread(self.store.create_many,[entry]))[0].id
+            await asyncio.to_thread(self.record_music,job.id,done)
+        idents=[done[index] for index in sorted(done) if done[index]]
+        if len(idents) < 2:
             raise ProviderError("loop_not_found")
-        return await asyncio.to_thread(self.store.create_many,entries)
+        with Session(self.store.engine) as session:
+            return [session.get(Asset,ident) for ident in idents]
+
+    def foreground_waiting(self):
+        """Un job voix, image ou son attend : la musique lui cède la carte entre deux versions."""
+        with Session(self.store.engine) as session:
+            return session.exec(select(Job.id).where(Job.status=="queued",Job.priority>=0)).first() is not None
+
+    def record_music(self, ident, done):
+        with Session(self.store.engine) as session:
+            job=session.get(Job,ident)
+            job.request={**job.request,"music_done":[[index,done[index]] for index in sorted(done)]}
+            session.add(job)
+            session.commit()
 
     def recover(self):
         with Session(self.store.engine) as session:
             for job in session.exec(select(Job).where(Job.status=="running")).all():
-                job.status="failed"
-                job.error_code="worker_interrupted"
+                if (job.request or {}).get("kind")=="music":
+                    job.status="queued"  # musique : rien de facturable, les versions faites restent, elle reprend
+                else:
+                    job.status="failed"
+                    job.error_code="worker_interrupted"
                 job.updated_at=datetime.now(timezone.utc)
                 session.add(job)
             session.commit()

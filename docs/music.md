@@ -50,7 +50,7 @@ genre de l'univers et de l'ambiance de la scène.
 
 ## Résultat : un asset `music` par version (§9)
 
-Toutes les versions sont publiées ensemble, à la fin du job (`asset_ids` dans l'ordre des versions) : assets de
+Les versions sont listées ensemble à la fin du job (`asset_ids` dans l'ordre des versions) : assets de
 préparation, sans campagne, lisibles seulement par les services `media:prepare` (le codex les fera écouter).
 
 | Donnée du CDC | Où |
@@ -73,36 +73,53 @@ préparation, sans campagne, lisibles seulement par les services `media:prepare`
 Le morceau brut finit par un fondu ou un silence : il n'est **jamais** bouclé tel quel. Le serveur GPU
 (`gpu_worker/loop.py`, mesures du banc) :
 
-1. demande **3 min** au modèle ;
-2. coupe les silences de bord (trames de 50 ms sous −50 dBFS) ;
-3. ramène les 48 kHz du modèle à **32 kHz** ;
-4. cherche, **entre 2 min et 2 min 40**, par pas de 0,5 s, le point de coupe dont la fin ressemble le plus au début : écart de
-   niveau sur 0,5 s ≤ 6 dB et timbre (spectre en 32 bandes logarithmiques sur 2 s) ≥ 0,8, ni silence ni fondu autour
-   de la coupe ;
-5. fond en **2 s** (puissance constante) la musique qui suit la coupe dans le début : le premier échantillon de la boucle
+1. demande **3 min** au modèle, puis ramène ses 48 kHz à **32 kHz** ;
+2. écarte les silences de bord (trames de 50 ms sous −50 dBFS) ;
+3. cherche le **début** de la boucle dans les 30 premières secondes (une introduction plus douce que la suite, 12 à 20 dB
+   de moins au banc, ne ressemble à aucune fin : elle est sautée) et la **coupe** de 2 min à 2 min 40 plus loin, sur une
+   grille de 0,5 s. Une paire passe si la fin de la boucle ressemble à son début (écart de niveau sur 0,5 s ≤ 6 dB,
+   timbre ≥ 0,8 : spectre en 32 bandes logarithmiques sur 2 s, mesure du banc) et si la musique qui suit la coupe, celle
+   qui sera fondue dans le début, lui ressemble aussi (niveau et timbre sur 2 s) ; ni silence ni fondu autour ;
+4. fond en **2 s** (puissance constante) la musique qui suit la coupe dans le début : le premier échantillon de la boucle
    suit le dernier dans le morceau d'origine, la jointure n'a pas de saut ;
-6. **vérifie** la boucle rejouée de la fin vers le début (silences de bord ≤ 1 s, écart ≤ 6 dB, timbre ≥ 0,8, saut
-   d'échantillon pas plus grand qu'un pas ordinaire du morceau) et la rend en **WAV PCM 16 bits** (le MP3 ajouterait le
-   silence de l'encodeur à chaque tour). 160 s en WAV 32 kHz stéréo 16 bits font 20,5 Mo : sous le plafond des assets
-   (`MEDIA_MAX_ASSET_BYTES`, 20 Mio), que les autres services appliquent aussi.
+5. **vérifie** la boucle rejouée de la fin vers le début : silences de bord ≤ 1 s, écart ≤ 6 dB et timbre ≥ 0,8 à la
+   jointure, saut d'échantillon pas plus grand qu'un pas ordinaire du morceau, et **passage fondu** comparé à ce qui
+   l'entoure (niveau ≤ 6 dB, ce qui couvre la bosse d'un fondu à puissance constante sur deux passages corrélés ;
+   timbre ≥ 0,8). Les 8 meilleures paires sont essayées dans l'ordre ;
+6. rend la boucle en **WAV PCM 16 bits** (le MP3 ajouterait le silence de l'encodeur à chaque tour). 160 s en WAV
+   32 kHz stéréo 16 bits font 20,5 Mo : sous le plafond des assets (`MEDIA_MAX_ASSET_BYTES`, 20 Mio), que les autres
+   services appliquent aussi.
 
-Si aucun point ne passe, le serveur régénère une fois avec une autre graine ; sinon la version manque. Un job garde les
-versions réussies s'il en reste au moins 2 ; sinon il échoue en `loop_not_found` et la bibliothèque libre reste la
-source.
+Si aucune paire ne passe, le serveur régénère une fois avec une autre graine ; sinon la version manque. Un job garde
+les versions réussies s'il en reste au moins 2 ; sinon il échoue en `loop_not_found` et la bibliothèque libre reste la
+source. Sur les 9 morceaux instrumentaux du banc (150 s seulement, contre 180 s demandées ici), 7 donnent une boucle du
+premier coup ; les deux refusés finissent par un long fondu dès 136 s.
+
+Limite connue : la mesure de timbre du banc est grossière (deux morceaux différents se ressemblent à 0,89 en médiane),
+mais un critère plus strict refuserait de bonnes boucles (deux fenêtres voisines d'un même morceau réel descendent à
+0,53). La continuité à l'échantillon et le niveau à travers le fondu sont les garde-fous forts ; l'écoute du créateur
+(MG-5) et la recette (lot 4) jugent le reste.
 
 ## Dernière priorité, jamais pendant une partie (MG-3, ID-11)
 
 - Un job musique a la priorité **−1** : le worker de rpg-media, seul sur la carte, prend d'abord les jobs anticipés, puis
   les ordinaires (voix, images, sons), puis la musique. Un job voix ou image soumis après un job musique passe devant lui.
-  Une génération de musique en cours n'est pas interrompue par un job voix arrivé ensuite (un morceau : environ 1 min).
-- Avant chaque version, rpg-media vérifie qu'**aucune partie n'est en cours** : il lit les séances `running` du hub dans
-  `GET /healthz` (en-tête `X-Sante-Token`, page santé) avec leur dernière présence (`last_seen`). Une séance compte si
-  quelqu'un y a été vu depuis moins de `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60) : une séance de démo jamais close ne bloque
-  pas la musique pour toujours. Partie en cours : le job **repart en file** sans rien publier (les versions déjà faites
-  sont perdues), et la musique n'est plus reprise pendant une minute ; les autres jobs passent normalement.
+- Chaque version finie devient un asset tout de suite et reste acquise (`music_done` dans la demande du job). **Avant
+  chaque version**, le job musique cède la place si un job voix, image ou son attend : il repart en file et reprend à la
+  version suivante une fois ce job passé. Une version en cours n'est pas interrompue : un job voix attend au plus une
+  version (chargement compris, environ 1 min, 2 avec la seconde graine). `asset_ids` du job n'est rempli qu'à la fin,
+  dans l'ordre des versions.
+- Avant chaque version aussi, rpg-media vérifie qu'**aucune partie n'est en cours** : il lit les séances `running` du hub
+  dans `GET /healthz` (en-tête `X-Sante-Token`, page santé) avec leur dernière présence (`last_seen`). Une séance compte
+  si quelqu'un y a été vu depuis moins de `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60), ou si personne n'y a encore été vu
+  (`last_seen` nul : partie qui démarre) ; une séance de démo jamais close ne bloque donc pas la musique pour toujours.
+  Partie en cours : le job **repart en file** avec ses versions faites, et la musique n'est plus reprise pendant une
+  minute ; les autres jobs passent normalement.
 - Hub injoignable, réponse illisible, `MEDIA_GAME_ACTIVITY_URL` ou `RPG_SANTE_TOKEN` absents, ou hub d'avant `last_seen` :
   la partie est réputée en cours, la musique attend (rien d'autre n'est retardé). Le hub est relu au plus toutes les 30 s.
-- `fake-music` n'occupe pas la carte : il ignore ce contrôle (piles de test des autres services, sans hub).
+- Worker arrêté ou redémarré pendant un job musique : le job repart en file (rien de facturable), au lieu d'échouer en
+  `worker_interrupted` comme les autres.
+- `fake-music` n'occupe pas la carte : il ignore le contrôle de partie (piles de test des autres services, sans hub).
 
 ## Robustesse (§7)
 

@@ -155,8 +155,10 @@ def test_no_music_while_a_game_is_running(setup):
 
 
 def test_a_game_starting_between_versions_puts_the_job_back(setup):
+    """Une partie commence après deux versions : le job repart en file, les versions faites restent acquises, et il
+    reprend à la troisième quand la partie est finie (aucune version refaite)."""
     queue, gpu, activity = setup
-    answers = iter([True, True, False])
+    answers = iter([True, True, False, True])
 
     async def free():
         return next(answers)
@@ -166,8 +168,57 @@ def test_a_game_starting_between_versions_puts_the_job_back(setup):
     run(queue.run_one())
     current = job_of(queue, job)
     assert current.status == "queued" and current.asset_ids == [] and len(gpu.calls) == 2
-    with Session(queue.store.engine) as session:  # rien n'est publié d'une demande interrompue
-        assert session.exec(select(Asset)).all() == []
+    assert [index for index, _ in current.request["music_done"]] == [0, 1]
+    queue.background_hold = 0.0
+    run(queue.run_one())
+    done = job_of(queue, job)
+    assert done.status == "done" and len(done.asset_ids) == 3 and [c["seed"] for c in gpu.calls] == [0, 7919, 15838]
+    assert [a.generation_parameters["version"] for a in assets(queue, job)] == [1, 2, 3]
+
+
+def test_music_yields_to_a_voice_job_between_versions(setup):
+    """Dernière priorité, même en cours : un job voix arrivé pendant la musique passe avant la version suivante."""
+    queue, gpu, _ = setup
+    job = run(queue.submit(music(provider="local-music"), preparer()))
+    real = gpu.__call__
+    voice = {}
+
+    def during_first_version(request):
+        response = real(request)
+        if request.url.path == "/music" and not voice:
+            voice["job"] = run_in_thread(queue.submit(Generation(
+                speech={"text": "Halte !", "lang": "fr", "format": "wav"}, provider="fake-speech",
+                universe_ref=UNIVERSE), preparer()))
+        return response
+
+    queue.providers["local-music"] = LocalMusicProvider(url="http://gpu:8090",
+                                                        transport=httpx.MockTransport(during_first_version))
+    run(queue.run_one())
+    assert job_of(queue, job).status == "queued" and len(gpu.calls) == 1
+    run(queue.run_one())
+    assert job_of(queue, voice["job"]).status == "done" and job_of(queue, job).status == "queued"
+    run(queue.run_one())
+    assert job_of(queue, job).status == "done" and len(gpu.calls) == 3
+
+
+def run_in_thread(coro):
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def test_an_interrupted_music_job_resumes_after_a_restart(setup):
+    queue, _, _ = setup
+    job = run(queue.submit(music(), preparer()))
+    with Session(queue.store.engine) as session:
+        row = session.get(Job, job.id)
+        row.status = "running"
+        session.add(row)
+        session.commit()
+    queue.recover()
+    assert job_of(queue, job).status == "queued"
+    run(queue.run_one())
+    assert job_of(queue, job).status == "done"
 
 
 def test_fake_music_ignores_the_game_check(setup):
@@ -261,7 +312,7 @@ def test_game_activity_reads_running_sessions_from_the_hub():
     assert run(activity.free()) is False and calls[0].headers["x-sante-token"] == "jeton"
     assert run(activity.free()) is False and len(calls) == 1  # lu au plus toutes les 30 s
     for sessions, free in (([], True), ([{"session_id": "session/b", "last_seen": stale}], True),
-                           ([{"session_id": "session/c", "last_seen": None}], True),
+                           ([{"session_id": "session/c", "last_seen": None}], False),  # lancée, personne encore vu
                            ([{"session_id": "session/d", "name": "Démo"}], False)):  # hub d'avant last_seen
         assert run(GameActivity("http://hub/healthz", "t", transport=hub(sessions)[1]).free()) is free, sessions
     for status, body in ((503, None), (200, {"metrics": {}}), (200, {"status": "ok"})):
@@ -304,4 +355,10 @@ def test_rest_music_job_then_codex_reads_the_versions(tmp_path):
         assert view["type"] == "music" and view["provenance"]["license"] == "CC0-1.0"
         gm = headers(key, sub="user/gm", role="gm")
         assert client.post("/api/v1/music", json=body, headers=gm).status_code == 403
+        # Rien de préparé n'atteint une partie avant sa diffusion : ni un MJ ni un joueur ne lit une version.
+        player = headers(key, sub="user/player", role="player")
+        for who in (gm, player):
+            ident = job["asset_ids"][0].removeprefix("asset/")
+            assert client.get(f"/api/v1/assets/{ident}", headers=who).status_code == 404
+            assert client.get(f"/api/v1/assets/{ident}/file", headers=who).status_code == 404
         assert client.post("/api/v1/music", json={**body, "provider": "default"}, headers=service(key)).status_code == 503
