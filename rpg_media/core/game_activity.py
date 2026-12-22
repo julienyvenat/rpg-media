@@ -2,8 +2,8 @@
 
 Le hub donne ses séances `running` dans `GET /healthz` avec l'en-tête `X-Sante-Token` (page santé, lot 4), avec la
 dernière présence d'un participant (`last_seen`). Une séance compte comme une partie en cours si quelqu'un y était
-présent dans l'heure (`MEDIA_MUSIC_GAME_IDLE_MINUTES`) : une séance de démo jamais close ne bloque pas la musique pour
-toujours. Séance sans présence (`last_seen` nul ou absent), hub injoignable, réponse illisible, jeton ou adresse absents :
+présent dans l'heure (`MEDIA_MUSIC_GAME_IDLE_MINUTES`) : une séance oubliée sans être close ne bloque pas la musique
+au-delà. Séance sans présence (`last_seen` nul ou absent), hub injoignable, réponse illisible, jeton ou adresse absents :
 la carte est réputée occupée par une partie (la musique attend, rien ne bloque ailleurs).
 """
 from __future__ import annotations
@@ -52,6 +52,8 @@ class GameActivity:
                 seen = session.get("last_seen")
                 # Hub d'avant last_seen, ou partie lancée sans présence encore relayée : elle compte.
                 if seen is None or datetime.fromisoformat(seen.replace("Z", "+00:00")) >= limit:
+                    LOGGER.info("music deferred: game in progress", extra={
+                        "event": "music_deferred", "session_id": session.get("session_id"), "never_seen": seen is None})
                     return False
             return True
         except Exception:

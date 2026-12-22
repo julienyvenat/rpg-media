@@ -112,7 +112,9 @@ mais un critère plus strict refuserait de bonnes boucles (deux fenêtres voisin
 - Avant chaque version aussi, rpg-media vérifie qu'**aucune partie n'est en cours** : il lit les séances `running` du hub
   dans `GET /healthz` (en-tête `X-Sante-Token`, page santé) avec leur dernière présence (`last_seen`). Une séance compte
   si quelqu'un y a été vu depuis moins de `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60), ou si personne n'y a encore été vu
-  (`last_seen` nul : partie qui démarre) ; une séance de démo jamais close ne bloque donc pas la musique pour toujours.
+  (`last_seen` nul : partie qui démarre). Une séance close tard ne bloque que l'heure qui suit la dernière présence ;
+  en revanche une séance passée en cours où personne n'est jamais venu bloque la musique jusqu'à sa clôture (journal
+  `music_deferred` avec la séance) : la clore dans le hub.
   Partie en cours : le job **repart en file** avec ses versions faites, et la musique n'est plus reprise pendant une
   minute ; les autres jobs passent normalement.
 - Hub injoignable, réponse illisible, `MEDIA_GAME_ACTIVITY_URL` ou `RPG_SANTE_TOKEN` absents, ou hub d'avant `last_seen` :
