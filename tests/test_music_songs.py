@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from rpg_media.core.jobs import Generation
+from rpg_media.core.jobs import Generation, JobError
 from rpg_media.providers.images import ProviderError
 from rpg_media.providers.local_gpu import LocalMusicProvider
 from rpg_media.providers.music import FakeMusicProvider, MusicRequest
@@ -93,7 +93,9 @@ def test_an_approved_song_is_sung_in_its_language(lang):
 def test_song_job_keeps_its_approved_lyrics_on_each_version(setup):  # noqa: F811
     """§9 : chaque version garde ses paroles, leur langue et leur validation ; « à écouter » comme un morceau."""
     queue, _, _ = setup
-    job = run(queue.submit(music(music={"song": song()}), preparer()))
+    with pytest.raises(JobError, match="forbidden"):  # seul le codex, qui tient la validation, soumet une chanson
+        run(queue.submit(music(music={"song": song()}), preparer()))
+    job = run(queue.submit(music(music={"song": song()}), preparer("service/codex")))
     run(queue.run_one())
     done = job_of(queue, job)
     assert done.status == "done" and len(done.asset_ids) == 3

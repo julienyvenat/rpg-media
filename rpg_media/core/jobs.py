@@ -42,6 +42,8 @@ MUSIC_PRIORITY = -1
 MUSIC_HOLD_SECONDS = 60.0  # partie en cours : la musique attend, le hub est relu au plus une fois par minute
 
 
+SONG_SUBMITTER = "service/codex"  # seul demandeur des chansons (docs/music.md, lot 5)
+
 class JobError(ValueError):
     def __init__(self, code):
         self.code = code
@@ -583,6 +585,9 @@ class JobQueue:
         prepare = await self.authorize(principal, generation.campaign_ref, submitting=True) == "prepare"
         if (generation.priority != "normal" or generation.music is not None) and not prepare:
             # Seule la préparation (service media:prepare) passe devant la file ou génère de la musique (MG-3).
+            raise JobError("forbidden")
+        if generation.music is not None and generation.music.song is not None and principal.get("sub") != SONG_SUBMITTER:
+            # Chansons (lot 5, MG-13) : seul le codex, qui tient la validation des paroles par le créateur, les soumet.
             raise JobError("forbidden")
         if prepare and (generation.personal_model_id or delegator is not None
                         or not UNIVERSE_REF.fullmatch(generation.universe_ref or "")):

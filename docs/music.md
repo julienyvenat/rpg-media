@@ -184,6 +184,9 @@ reste instrumentale.
   validation absente ou mal formée : 422 `lyrics_not_approved`, rien n'entre dans la file. Les fournisseurs
   (`local-music`, `fake-music`) refont la vérification avant d'appeler le PC de calcul : une demande construite sans
   validation n'est jamais chantée.
+- **Seul le codex** (`service/codex`) soumet une chanson : tout autre demandeur, même `media:prepare`, reçoit
+  `forbidden`. L'empreinte prouve que les paroles chantées sont celles validées ; la validation elle-même est tenue
+  par le codex.
 - rpg-media ne lit ni le lore ni les lignes des joueurs : le **codex** ne soumet une chanson qu'une fois ses paroles
   écrites par la préparation (rpg-gm-agents, depuis le lore), passées au filtre des lignes et validées par le créateur
   dans le Studio (MG-14 ; voir `rpg-codex/docs/music.md`).
