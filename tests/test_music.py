@@ -273,3 +273,35 @@ def test_music_jobs_are_counted_on_the_health_page(setup):
     queue, _, _ = setup
     from rpg_media.core.sante import KINDS
     assert "music" in KINDS
+
+
+
+def test_rest_music_job_then_codex_reads_the_versions(tmp_path):
+    """POST /api/v1/music (même corps que l'outil MCP generate_music) : un job, puis les versions lues par le codex."""
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi.testclient import TestClient
+    import jwt
+    from rpg_media.api.app import create_app
+    from .test_preparation import service
+    from .test_storage import headers
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update(kid="test-key", use="sig", alg="RS256")
+    (tmp_path / "public.json").write_text(json.dumps({"keys": [jwk]}))
+    settings = Settings(tmp_path / "data", "sqlite:///" + str(tmp_path / "data" / "media.sqlite"), development=True,
+                        issuer="urn:rpg:dev:local", jwks_file=tmp_path / "public.json")
+    app = create_app(settings, providers={"fake-music": FakeMusicProvider()}, membership=membership, run_worker=False)
+    body = {"music": {"description": "taverne joyeuse", "versions": 2}, "provider": "fake-music", "universe_ref": UNIVERSE}
+    with TestClient(app) as client:
+        response = client.post("/api/v1/music", json=body, headers=service(key))
+        assert response.status_code == 202
+        run(client.app.state.queue.run_one())
+        job = client.get(response.headers["location"], headers=service(key)).json()
+        assert job["status"] == "done" and len(job["asset_ids"]) == 2
+        codex = service(key, "service/codex", ["media:read", "media:prepare"])
+        view = client.get("/api/v1/assets/" + job["asset_ids"][1].removeprefix("asset/"), headers=codex).json()
+        assert view["type"] == "music" and view["provenance"]["license"] == "CC0-1.0"
+        gm = headers(key, sub="user/gm", role="gm")
+        assert client.post("/api/v1/music", json=body, headers=gm).status_code == 403
+        assert client.post("/api/v1/music", json={**body, "provider": "default"}, headers=service(key)).status_code == 503

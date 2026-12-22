@@ -1,6 +1,7 @@
 """Serveur GPU local (docker/gpu-worker) avec un moteur factice : validation, file unique, contrat avec rpg-media."""
 import asyncio
 import base64
+import json
 from pathlib import Path
 import sys
 import threading
@@ -11,13 +12,14 @@ import httpx
 import pytest
 
 from rpg_media.providers.images import ImageRequest, ProviderError
-from rpg_media.providers.local_gpu import LocalCutout, LocalImageProvider, LocalSpeechProvider, LocalWallDetector
+from rpg_media.providers.local_gpu import LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
+from rpg_media.providers.music import MusicRequest
 from rpg_media.providers.speech import SpeechRequest
 from .test_local_gpu import png
 from .test_piper_speech import wav
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "docker" / "gpu-worker"))
-from gpu_worker.app import create_app  # noqa: E402
+from gpu_worker.app import LoopNotFound, create_app  # noqa: E402
 from gpu_worker.backend import TILE, GpuBackend, tiles  # noqa: E402
 
 
@@ -28,7 +30,7 @@ class FakeBackend:
 
     def models(self):
         return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "walls": "fake-walls",
-                "cutout": "fake-cutout", "loaded": None}
+                "cutout": "fake-cutout", "music": "fake-music", "loaded": None}
 
     def work(self, *call):
         with self.guard:
@@ -60,6 +62,13 @@ class FakeBackend:
     def cutout(self, picture):
         self.work("cutout", picture)
         return cutout_png(picture)
+
+    def music(self, prompt, bpm, seed):
+        self.work("music", prompt, bpm, seed)
+        if prompt.startswith("no loop"):
+            raise LoopNotFound()
+        return wav(), {"seed": seed + 1, "duration_s": 150.25, "start_s": 0.5, "cut_s": 150.75, "jump_db": 1.5,
+                       "similarity": 0.91, "end_silence_s": 0.0}
 
 
 def cutout_png(picture):
@@ -320,3 +329,116 @@ def test_backend_cutout_keeps_size_and_returns_png(monkeypatch):
         with Image.open(io.BytesIO(backend.cutout(png(40, 60)))) as picture:
             assert picture.format == "PNG" and picture.mode == "RGBA" and picture.size == (40, 60)
     assert created == [("isnet-general-use", ["CPUExecutionProvider"])]
+
+
+def test_worker_music_route():
+    """CDC Musique générée, lot 1 : POST /music rend une boucle WAV et ses mesures, dans la même file que la voix."""
+    backend = FakeBackend()
+    client = TestClient(create_app(backend))
+    response = client.post("/music", json={"prompt": "tavern folk, lute", "seed": 4, "bpm": 112})
+    assert response.status_code == 200 and response.headers["content-type"] == "audio/wav"
+    assert backend.calls[-1] == ("music", "tavern folk, lute", 112, 4)
+    assert {name: response.headers[name] for name in ("x-music-seed", "x-loop-seconds", "x-loop-start", "x-loop-cut",
+                                                       "x-loop-jump-db", "x-loop-similarity")} == {
+        "x-music-seed": "5", "x-loop-seconds": "150.250", "x-loop-start": "0.500", "x-loop-cut": "150.750",
+        "x-loop-jump-db": "1.500", "x-loop-similarity": "0.910"}
+    assert client.post("/music", json={"prompt": "no loop"}).status_code == 409
+    for body in ({"prompt": ""}, {"prompt": "x", "bpm": 10}, {"prompt": "x", "duration": 30}, {"prompt": "x" * 2001}):
+        assert client.post("/music", json=body).status_code == 422, body
+    failing = TestClient(create_app(FakeBackend(fail=True)))
+    error = failing.post("/music", json={"prompt": "SECRET_PROMPT"})
+    assert error.status_code == 500 and "SECRET" not in error.text
+
+
+def test_music_waits_for_the_card_like_voices_and_images():
+    backend = FakeBackend(delay=0.05)
+    app = create_app(backend)
+
+    async def burst():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gpu") as client:
+            return await asyncio.gather(
+                client.post("/music", json={"prompt": "forest"}),
+                client.post("/speech", json={"mode": "design", "text": "Bonjour.", "voice_design": "Voix."}),
+                client.post("/image", json={"prompt": "p", "width": 1024, "height": 1024}))
+
+    assert [r.status_code for r in asyncio.run(burst())] == [200] * 3 and not backend.overlap
+
+
+def test_music_provider_speaks_the_worker_contract():
+    backend = FakeBackend()
+    transport = httpx.ASGITransport(app=create_app(backend))
+    provider = LocalMusicProvider(url="http://gpu:8090", transport=transport)
+    result = asyncio.run(provider.generate(MusicRequest(description="taverne", style="folk", bpm=100), seed=8))
+    assert backend.calls[-1] == ("music", "taverne, folk, instrumental, loopable background music", 100, 8)
+    assert result.seed == 9 and result.loop == {"duration_s": 150.25, "start_s": 0.5, "cut_s": 150.75, "jump_db": 1.5,
+                                                "similarity": 0.91}
+    with pytest.raises(ProviderError, match="loop_not_found"):
+        asyncio.run(provider.generate(MusicRequest(description="no loop"), seed=1))
+
+
+class Card:
+    """torch simulé : compte les vidages de la carte."""
+    def __init__(self):
+        import types
+        self.emptied = 0
+        self.cuda = types.SimpleNamespace(empty_cache=self.empty)
+
+    def empty(self):
+        self.emptied += 1
+
+
+def music_process(tmp_path, result, *, code=0, loop=b"RIFF-loop"):
+    """Commande qui remplace le processus de la musique : lit la tâche sur stdin, écrit le résultat attendu."""
+    script = tmp_path / "fake_music.py"
+    script.write_text(
+        "import json, pathlib, sys\n"
+        "job = json.load(sys.stdin)\n"
+        "out = pathlib.Path(job['out'])\n"
+        f"(out / 'job.json').write_text(json.dumps(job))\n"
+        f"pathlib.Path({str(tmp_path / 'seen.json')!r}).write_text(json.dumps(job))\n"
+        f"(out / 'result.json').write_text({json.dumps(result)!r})\n"
+        f"(out / 'loop.wav').write_bytes({loop!r})\n"
+        f"print('ACE-Step: ' + job['prompt'], file=sys.stderr)\n"
+        f"sys.exit({code})\n")
+    return [sys.executable, str(script)]
+
+
+def test_backend_runs_music_in_a_separate_process_after_unloading(tmp_path, monkeypatch, caplog):
+    """Cohabitation (banc du 22/12) : la voix est déchargée, puis la musique tourne dans un processus à part."""
+    card = Card()
+    monkeypatch.setitem(sys.modules, "torch", card)
+    backend = GpuBackend()
+    backend.kind, backend.model, backend.walls_model = "design", object(), object()
+    measures = {"seed": 7, "duration_s": 150.0, "start_s": 0.0, "cut_s": 150.0, "jump_db": 1.0, "similarity": 0.9}
+    audio, result = backend.music("forest harp", 70, 7, command=music_process(tmp_path, measures))
+    assert (audio, result) == (b"RIFF-loop", measures)
+    assert (backend.kind, backend.model, backend.walls_model) == (None, None, None) and card.emptied == 1
+    job = json.loads((tmp_path / "seen.json").read_text())
+    assert job["prompt"] == "forest harp" and job["bpm"] == 70 and job["seeds"][0] == 7 and job["seeds"][1] != 7
+    with pytest.raises(LoopNotFound):
+        backend.music("forest", None, 1, command=music_process(tmp_path, {"error": "loop_not_found"}))
+    with pytest.raises(RuntimeError):
+        backend.music("SECRET_PROMPT", None, 1, command=music_process(tmp_path, {}, code=3))
+    assert "music process failed" in caplog.text and "SECRET_PROMPT" not in caplog.text
+
+
+def test_music_process_tries_another_seed_before_giving_up(tmp_path):
+    """MG-8 : sans point de coupe, une autre graine ; sinon `loop_not_found` (la bibliothèque libre reste la source)."""
+    np = pytest.importorskip("numpy")
+    from gpu_worker import music
+    from .test_music_loop import SR, track
+
+    calls = []
+
+    def generate(model, prompt, bpm, seed):
+        calls.append(seed)
+        audio = track() if seed == 2 else np.zeros((2, SR * 190), dtype=np.float32)
+        return audio, SR
+
+    result = music.run({"prompt": "p", "bpm": None, "seeds": [1, 2], "out": str(tmp_path)},
+                       engine=(lambda: "model", generate))
+    assert calls == [1, 2] and result["seed"] == 2 and 120 <= result["duration_s"] <= 180
+    assert (tmp_path / "loop.wav").read_bytes().startswith(b"RIFF")
+    calls.clear()
+    assert music.run({"prompt": "p", "seeds": [1, 3], "out": str(tmp_path)}, engine=(lambda: "m", generate)) == {
+        "error": "loop_not_found"} and calls == [1, 3]
