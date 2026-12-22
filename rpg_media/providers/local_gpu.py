@@ -12,6 +12,7 @@ from decimal import Decimal
 import httpx
 
 from .images import ImageProvider, ImageResult, ProviderError, finish_image
+from .music import MusicProvider, MusicResult
 from .piper_speech import piper_url
 from .speech import SpeechProvider, SpeechResult, validate_audio
 
@@ -46,9 +47,16 @@ class LocalGpu:
             return None
 
     async def post(self, path, body) -> bytes:
+        return (await self.exchange(path, body))[0]
+
+    async def exchange(self, path, body) -> tuple[bytes, httpx.Headers]:
+        """Corps et en-têtes de la réponse ; un 409 `loop_not_found` (musique) garde son code, tout autre échec devient
+        `provider_unavailable`."""
         try:
             async with self.client(self.timeout) as client:
                 async with client.stream("POST", self.url + path, json=body) as response:
+                    if response.status_code == 409 and path == "/music":
+                        raise ProviderError("loop_not_found")
                     if response.status_code != 200:
                         raise ProviderError("provider_unavailable")
                     content = bytearray()
@@ -56,7 +64,7 @@ class LocalGpu:
                         content.extend(chunk)
                         if len(content) > self.max_bytes:
                             raise ProviderError("provider_response_too_large")
-            return bytes(content)
+            return bytes(content), response.headers
         except ProviderError:
             raise
         except Exception:
@@ -110,6 +118,34 @@ class LocalImageProvider(LocalGpu, ImageProvider):
         data = await self.post("/image", {"prompt": request.prompt, "width": request.width, "height": request.height,
                                           "seed": request.seed or 0})
         return ImageResult(finish_image(data, request), "image/png", self.name, self.model, Decimal("0"), "EUR")
+
+
+class LocalMusicProvider(LocalGpu, MusicProvider):
+    """ACE-Step 1.5 turbo (MIT), bf16 + délestage, dans un processus à part du serveur (CDC Musique générée, lot 1).
+
+    Le serveur demande 3 min au modèle et rend une boucle WAV de 2 à 3 min déjà coupée et fondue (MG-8), essayée avec
+    une seconde graine si besoin ; sinon 409 `loop_not_found`. Pas de repli : la bibliothèque libre reste la source."""
+    name = "local-music"
+    model = "ace-step-1.5-turbo"
+    source = "ACE-Step 1.5 (généré sur le PC de calcul local)"
+    license = "MIT"
+
+    def __init__(self, *, url, transport=None, timeout=1800.0, max_bytes=48 * 1024 * 1024):
+        # 3 min en WAV 48 kHz stéréo 16 bits : 34,6 Mo.
+        super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=max_bytes)
+
+    async def generate(self, request, *, seed):
+        data, headers = await self.exchange("/music", {"prompt": request.prompt(), "seed": seed, "bpm": request.bpm})
+        try:
+            measures = {key: float(headers["x-loop-" + name]) for key, name in (
+                ("duration_s", "seconds"), ("start_s", "start"), ("cut_s", "cut"), ("jump_db", "jump-db"),
+                ("similarity", "similarity"))}
+            used = int(headers["x-music-seed"])
+            if not all(math.isfinite(value) for value in measures.values()) or not 0 <= used < 2**31:
+                raise ValueError
+        except Exception:
+            raise ProviderError("provider_invalid_response") from None
+        return MusicResult(data, "audio/wav", self.name, self.model, used, measures)
 
 
 class LocalWallDetector(LocalGpu):

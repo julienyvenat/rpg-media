@@ -150,7 +150,7 @@ def test_media_metrics_storage_and_providers_without_private_values(make):
         asyncio.run(app.state.queue.run_one())
         metrics = client.get("/healthz", headers=SANTE).json()["metrics"]
     assert set(metrics["storage"]) == {"free_bytes", "total_bytes"} and 0 < metrics["storage"]["free_bytes"] <= metrics["storage"]["total_bytes"]
-    assert metrics["jobs"]["queued"] == {"image": 0, "speech": 0, "sound": 0}  # la demande a été traitée
+    assert metrics["jobs"]["queued"] == {"image": 0, "speech": 0, "sound": 0, "music": 0}  # la demande a été traitée
     assert metrics["gpu"] == {"configured": False, "reachable": None, "busy": None, "memory_used_bytes": None,
                               "memory_total_bytes": None}
     assert metrics["ai_providers"] and set(metrics["ai_providers"][0]) == {
@@ -173,8 +173,9 @@ def test_jobs_are_counted_by_kind_from_active_and_recent_failed_rows(make):
         session.commit()
     with TestClient(app) as client:
         jobs = client.get("/healthz", headers=SANTE).json()["metrics"]["jobs"]
-    assert jobs == {"queued": {"image": 1, "speech": 1, "sound": 0}, "running": {"image": 0, "speech": 0, "sound": 1},
-                    "failed_last_hour": {"image": 0, "speech": 1, "sound": 0}}
+    assert jobs == {"queued": {"image": 1, "speech": 1, "sound": 0, "music": 0},
+                    "running": {"image": 0, "speech": 0, "sound": 1, "music": 0},
+                    "failed_last_hour": {"image": 0, "speech": 1, "sound": 0, "music": 0}}
 
 
 def test_ai_providers_count_calls_by_registry_key_kind_and_session(make):

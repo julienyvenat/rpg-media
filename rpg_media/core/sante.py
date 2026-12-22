@@ -18,7 +18,7 @@ from rpg_media.providers.local_gpu import LocalGpu
 from .models import Job
 from .observability import utc_iso
 
-KINDS = ("image", "speech", "sound")
+KINDS = ("image", "speech", "sound", "music")
 # Un appel de plus de 20 s compte comme lent (SA-11).
 SLOW_SECONDS = 20.0
 

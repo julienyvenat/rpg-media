@@ -1,14 +1,21 @@
 """Models retained by the GTX 1080 bench (27/11/2026), all in fp32: fp16 is slow on Pascal and degraded the voices.
 
 Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
-first. M-LSD (map walls, 6 MB) stays loaded beside it.
+first. M-LSD (map walls, 6 MB) stays loaded beside it. Music (ACE-Step 1.5) runs in a separate process, after
+everything here is unloaded (CDC Musique générée en local, lot 1, `gpu_worker/music.py`).
 """
 from __future__ import annotations
 
 import gc
 import io
+import json
+import logging
 import os
+from pathlib import Path
+import subprocess
 import tempfile
+
+from .app import LoopNotFound
 
 MODELS = {
     "design": os.environ.get("GPU_DESIGN_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),
@@ -18,7 +25,14 @@ MODELS = {
     "walls": os.environ.get("GPU_WALLS_MODEL", "lllyasviel/Annotators/mlsd_large_512_fp32.pth"),
     # Jeton détouré d'un portrait confirmé (ID-12) : rembg, modèle IS-Net (Apache 2.0), sur le processeur.
     "cutout": os.environ.get("GPU_CUTOUT_MODEL", "isnet-general-use"),
+    # Musique générée (MG-11, banc du 22/12) : ACE-Step 1.5 turbo (MIT), bf16 + délestage, dans un processus à part.
+    "music": "ACE-Step/Ace-Step1.5",
 }
+LOG = logging.getLogger("gpu_worker")
+# Environnement Python de la musique (Python 3.12, ACE-Step 1.5) et délai d'un lot : chargement, 1 à 2 morceaux de 3 min.
+MUSIC_PYTHON = os.environ.get("GPU_MUSIC_PYTHON", "/opt/music/bin/python")
+MUSIC_TIMEOUT = float(os.environ.get("GPU_MUSIC_TIMEOUT", "1800"))
+SEED_RETRY = 1_000_003  # MG-8 : sans point de coupe, une autre graine avant de rendre loop_not_found
 LANGUAGES = {"fr": "French", "en": "English"}
 STEPS = int(os.environ.get("GPU_IMAGE_STEPS", "25"))
 TILE, STRIDE = 512, 448  # M-LSD lit 512 px : la carte est lue par tuiles à sa résolution, qui se chevauchent
@@ -45,6 +59,16 @@ class GpuBackend:
             model.load_state_dict(torch.load(hf_hub_download(repository, filename), map_location="cpu"), strict=True)
             self.walls_model = model.to("cuda").eval()
         return self.walls_model
+
+    def unload(self):
+        """Rend la carte : la musique tourne dans un autre processus, qui a besoin de toute la VRAM libre."""
+        if self.model is None and self.walls_model is None:
+            return
+        import torch
+
+        self.kind, self.model, self.walls_model = None, None, None
+        gc.collect()
+        torch.cuda.empty_cache()
 
     def load(self, kind):
         if self.kind == kind:
@@ -134,7 +158,6 @@ class GpuBackend:
                 lines.extend([float(a) + x, float(b) + y, float(c) + x, float(d) + y] for a, b, c, d in found)
         return lines
 
-
     def cutout(self, picture):
         """Portrait sans fond (PNG RGBA, même taille) ; sur le processeur, la carte reste au modèle de voix ou d'image."""
         from PIL import Image
@@ -147,6 +170,25 @@ class GpuBackend:
         output = io.BytesIO()
         result.convert("RGBA").save(output, format="PNG")
         return output.getvalue()
+
+    def music(self, prompt, bpm, seed, *, command=None):
+        """Boucle WAV sans coupure et ses mesures, après déchargement de la voix ou de l'image ; le processus de la
+        musique se termine avec le morceau. `command` remplace la commande du processus en test."""
+        self.unload()
+        with tempfile.TemporaryDirectory() as out:
+            job = {"prompt": prompt, "bpm": bpm, "seeds": [seed, (seed + SEED_RETRY) % 2**31], "out": out}
+            process = subprocess.run(command or [MUSIC_PYTHON, "-m", "gpu_worker.music"], input=json.dumps(job),
+                                     capture_output=True, text=True, timeout=MUSIC_TIMEOUT,
+                                     cwd=Path(__file__).resolve().parents[1])
+            if process.returncode != 0:
+                # Fin de la sortie d'erreur pour le diagnostic, sans le prompt (il peut venir d'une note « MJ seul »).
+                LOG.error("music process failed (code %s): %s", process.returncode,
+                          process.stderr[-3000:].replace(prompt, "[prompt]"))
+                raise RuntimeError("music process failed")
+            result = json.loads((Path(out) / "result.json").read_text(encoding="utf-8"))
+            if result.get("error") == "loop_not_found":
+                raise LoopNotFound()
+            return (Path(out) / "loop.wav").read_bytes(), result
 
 
 def tiles(width, height):
