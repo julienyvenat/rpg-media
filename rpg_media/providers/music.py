@@ -20,7 +20,8 @@ VERSION_SEED_STRIDE = 7919  # graines des versions d'une demande : seed, seed + 
 
 
 class MusicRequest(BaseModel):
-    """Un morceau instrumental en boucle de 2 à 3 minutes (MG-8), en 2 ou 3 versions (MG-6).
+    """Un morceau instrumental en boucle de 2 min à 2 min 40 (MG-8 : 2 à 3 min, sous le plafond des assets), en 2 ou 3
+    versions (MG-6).
 
     `style` vient de la partie « son » de la direction artistique de l'univers quand elle existera ; d'ici là, du ton
     et du genre de l'univers (MG-7, docs/music.md). Une autre graine donne d'autres versions (« une autre version »)."""
@@ -88,7 +89,8 @@ class FakeMusicProvider(MusicProvider):
             raise ProviderError(self.fail)
         rate, seconds = 8000, 2
         base = 110 * (1 + seed % 4)
-        frames = b"".join(struct.pack("<h", int(8000 * sum(math.sin(2 * math.pi * base * k * n / rate) for k in (1, 1.5, 2))))
+        frames = b"".join(struct.pack("<h", int(8000 * sum(math.sin(2 * math.pi * base * k * n / rate)
+                                                           for k in (1, 1.5, 2))))
                           for n in range(rate * seconds))
         output = io.BytesIO()
         with wave.open(output, "wb") as file:

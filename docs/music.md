@@ -2,7 +2,7 @@
 
 CDC « Musique générée en local » v1.1, lot 1 (MG-3, MG-6, MG-7, MG-8, §7, §9). Quand les banques de sons n'ont rien
 qui colle, la préparation du scénario fait générer un morceau **instrumental** sur mesure par le PC de calcul local
-(GTX 1080), en 2 ou 3 versions que le créateur écoutera dans le Studio du codex (lot 2). La musique générée **complète**
+(GTX 1080), en boucle de 2 min à 2 min 40 (MG-8 : 2 à 3 min), en 2 ou 3 versions que le créateur écoutera dans le Studio du codex (lot 2). La musique générée **complète**
 la bibliothèque libre sans la remplacer (MG-1) : si elle est impossible, la bibliothèque libre reste la source.
 
 Modèle retenu par le banc du 22/12/2026 (`rpg-platform/docs/banc-musique-gtx1080-2026-12-22.md`) : **ACE-Step 1.5
@@ -75,14 +75,16 @@ Le morceau brut finit par un fondu ou un silence : il n'est **jamais** bouclé t
 
 1. demande **3 min** au modèle ;
 2. coupe les silences de bord (trames de 50 ms sous −50 dBFS) ;
-3. cherche, **au-delà de 2 min**, par pas de 0,5 s, le point de coupe dont la fin ressemble le plus au début : écart de
+3. ramène les 48 kHz du modèle à **32 kHz** ;
+4. cherche, **entre 2 min et 2 min 40**, par pas de 0,5 s, le point de coupe dont la fin ressemble le plus au début : écart de
    niveau sur 0,5 s ≤ 6 dB et timbre (spectre en 32 bandes logarithmiques sur 2 s) ≥ 0,8, ni silence ni fondu autour
    de la coupe ;
-4. fond en **2 s** (puissance constante) la musique qui suit la coupe dans le début : le premier échantillon de la boucle
+5. fond en **2 s** (puissance constante) la musique qui suit la coupe dans le début : le premier échantillon de la boucle
    suit le dernier dans le morceau d'origine, la jointure n'a pas de saut ;
-5. **vérifie** la boucle rejouée de la fin vers le début (silences de bord ≤ 1 s, écart ≤ 6 dB, timbre ≥ 0,8, saut
+6. **vérifie** la boucle rejouée de la fin vers le début (silences de bord ≤ 1 s, écart ≤ 6 dB, timbre ≥ 0,8, saut
    d'échantillon pas plus grand qu'un pas ordinaire du morceau) et la rend en **WAV PCM 16 bits** (le MP3 ajouterait le
-   silence de l'encodeur à chaque tour).
+   silence de l'encodeur à chaque tour). 160 s en WAV 32 kHz stéréo 16 bits font 20,5 Mo : sous le plafond des assets
+   (`MEDIA_MAX_ASSET_BYTES`, 20 Mio), que les autres services appliquent aussi.
 
 Si aucun point ne passe, le serveur régénère une fois avec une autre graine ; sinon la version manque. Un job garde les
 versions réussies s'il en reste au moins 2 ; sinon il échoue en `loop_not_found` et la bibliothèque libre reste la
@@ -119,7 +121,7 @@ Jamais de blocage : chaque appel est borné (`MEDIA_LOCAL_GPU_MUSIC_TIMEOUT`, 1 
 
 | Route | Corps | Réponse |
 |---|---|---|
-| `POST /music` | `{"prompt" (2 000 car. au plus), "seed", "bpm" (40-220, facultatif)}` | `audio/wav` (boucle) ; en-têtes `X-Music-Seed`, `X-Loop-Seconds`, `X-Loop-Start`, `X-Loop-Cut`, `X-Loop-Jump-Db`, `X-Loop-Similarity` ; 409 `loop_not_found` ; 422 demande invalide ; 500 `generation_failed` sans le prompt |
+| `POST /music` | `{"prompt" (2 000 car. au plus), "seed", "bpm" (40-220, facultatif)}` | `audio/wav` (boucle de 120 à 160 s, 32 kHz stéréo) ; en-têtes `X-Music-Seed`, `X-Loop-Seconds`, `X-Loop-Start`, `X-Loop-Cut`, `X-Loop-Jump-Db`, `X-Loop-Similarity` ; 409 `loop_not_found` ; 422 demande invalide ; 500 `generation_failed` sans le prompt |
 
 `GET /health` annonce `models.music` (`ACE-Step/Ace-Step1.5`). La voix et la musique ne tiennent pas ensemble sur la
 carte : `/music` passe dans la **même file** que `/speech` et `/image`, **décharge** leur modèle (et M-LSD), puis lance

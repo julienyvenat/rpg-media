@@ -74,3 +74,18 @@ def test_loop_is_written_as_16_bit_wav():
     with wave.open(io.BytesIO(data)) as audio:
         assert (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) == (2, 2, SR)
         assert audio.getnframes() == looped.shape[1]
+
+
+def test_loop_stays_under_the_asset_size_cap():
+    """160 s au plus : en WAV 32 kHz stéréo 16 bits, sous les 20 Mio d'un asset de rpg-media."""
+    assert loop.MAX_LOOP_S * loop.SAMPLE_RATE * 2 * 2 + 44 <= 20 * 1024 * 1024
+    looped, metrics = loop.make_loop(track(seconds=200.0), SR)
+    assert looped.shape[1] / SR <= loop.MAX_LOOP_S and metrics["cut_s"] - metrics["start_s"] <= loop.MAX_LOOP_S
+
+
+def test_music_process_resamples_to_32_khz():
+    pytest.importorskip("scipy")
+    from gpu_worker import music
+    audio, sr = music.resampled(np.zeros((2, 48000 * 3), dtype=np.float32), 48000)
+    assert sr == 32000 and audio.shape == (2, 96000)
+    assert music.resampled(audio, 32000)[1] == 32000

@@ -74,13 +74,25 @@ def generate(dit, prompt: str, bpm: int | None, seed: int):
     return audio["tensor"].float().cpu().numpy(), int(audio.get("sample_rate") or 48000)
 
 
+def resampled(audio, sr: int):
+    """Ramène les 48 kHz d'ACE-Step à 32 kHz (loop.SAMPLE_RATE) : la boucle reste sous le plafond des assets."""
+    if sr <= loop.SAMPLE_RATE:
+        return audio, sr
+    from math import gcd
+
+    from scipy.signal import resample_poly
+
+    divisor = gcd(loop.SAMPLE_RATE, sr)
+    return resample_poly(audio, loop.SAMPLE_RATE // divisor, sr // divisor, axis=-1), loop.SAMPLE_RATE
+
+
 def run(job: dict, *, engine=None) -> dict:
     """Essaie chaque graine jusqu'à une boucle sans coupure ; `engine` (load, generate) remplace ACE-Step en test."""
     out = Path(job["out"])
     load_model, generate_audio = engine or ((lambda: load(download())), generate)
     dit = load_model()
     for seed in job["seeds"]:
-        audio, sr = generate_audio(dit, job["prompt"], job.get("bpm"), seed)
+        audio, sr = resampled(*generate_audio(dit, job["prompt"], job.get("bpm"), seed))
         made = loop.make_loop(audio, sr)
         if made is not None:
             looped, metrics = made

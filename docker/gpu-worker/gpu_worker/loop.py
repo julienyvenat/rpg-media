@@ -13,6 +13,9 @@ import math
 import numpy as np
 
 MIN_LOOP_S = 120.0
+# Au plus 160 s : en WAV 32 kHz stéréo 16 bits, 20,5 Mo, sous le plafond des assets de rpg-media (20 Mio).
+MAX_LOOP_S = 160.0
+SAMPLE_RATE = 32_000
 XFADE_S = 2.0
 STEP_S = 0.5  # pas de recherche du point de coupe
 SEAM_WINDOW_S = 0.5  # niveau comparé de part et d'autre de la jointure
@@ -83,7 +86,8 @@ def seamless(metrics: dict) -> bool:
 
 def make_loop(audio, sr: int):
     """`audio` (canaux, échantillons) ou (échantillons,), flottant entre -1 et 1. Rend (boucle, mesures) ou None si
-    aucun point de coupe ne donne une jointure sans coupure (régénérer avec une autre graine)."""
+    aucun point de coupe ne donne une jointure sans coupure (régénérer avec une autre graine). La boucle dure de
+    MIN_LOOP_S à MAX_LOOP_S."""
     data = np.asarray(audio, dtype=np.float32)
     data = data if data.ndim == 2 else data[None, :]
     mono = data.mean(axis=0)
@@ -94,7 +98,8 @@ def make_loop(audio, sr: int):
     fade, spec = int(XFADE_S * sr), int(SEAM_SPECTRUM_S * sr)
     head = mono[start:]
     best = None
-    for cut in range(start + int(MIN_LOOP_S * sr), end - fade + 1, int(STEP_S * sr)):
+    last = min(end - fade, start + int(MAX_LOOP_S * sr))
+    for cut in range(start + int(MIN_LOOP_S * sr), last + 1, int(STEP_S * sr)):
         # La coupe tombe dans la musique (ni dans le fondu final ni juste avant) : la suite fond dans le début.
         if (db(rms(mono[cut - sr:cut])) < SILENCE_DBFS or db(rms(mono[cut:cut + fade])) < SILENCE_DBFS
                 or cut - start < spec):

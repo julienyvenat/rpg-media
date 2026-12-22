@@ -123,15 +123,16 @@ class LocalImageProvider(LocalGpu, ImageProvider):
 class LocalMusicProvider(LocalGpu, MusicProvider):
     """ACE-Step 1.5 turbo (MIT), bf16 + délestage, dans un processus à part du serveur (CDC Musique générée, lot 1).
 
-    Le serveur demande 3 min au modèle et rend une boucle WAV de 2 à 3 min déjà coupée et fondue (MG-8), essayée avec
-    une seconde graine si besoin ; sinon 409 `loop_not_found`. Pas de repli : la bibliothèque libre reste la source."""
+    Le serveur demande 3 min au modèle et rend une boucle WAV de 120 à 160 s déjà coupée et fondue (MG-8), essayée
+    avec une seconde graine si besoin ; sinon 409 `loop_not_found`. Pas de repli : la bibliothèque libre reste la
+    source."""
     name = "local-music"
     model = "ace-step-1.5-turbo"
     source = "ACE-Step 1.5 (généré sur le PC de calcul local)"
     license = "MIT"
 
-    def __init__(self, *, url, transport=None, timeout=1800.0, max_bytes=48 * 1024 * 1024):
-        # 3 min en WAV 48 kHz stéréo 16 bits : 34,6 Mo.
+    def __init__(self, *, url, transport=None, timeout=1800.0, max_bytes=20 * 1024 * 1024):
+        # Boucle de 160 s au plus en WAV 32 kHz stéréo 16 bits : 20,5 Mo, sous le plafond des assets.
         super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=max_bytes)
 
     async def generate(self, request, *, seed):

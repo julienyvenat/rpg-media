@@ -30,7 +30,7 @@ La préparation du scénario (Studio, hors campagne : scope de service `media:pr
 (catalogue de l'opérateur, Freesound, avec licence et attribution) : [préparation](docs/preparation.md).
 Voix et portraits des PNJ sur le PC GTX 1080 dédié (`local-speech`, `local-image`, coût 0, repli OpenAI / OpenRouter) :
 [fournisseur local GPU](docs/local-gpu.md).
-Musique sur mesure générée sur le même PC (`local-music`, ACE-Step 1.5, boucles de 2 à 3 min sans coupure, 2 ou 3
+Musique sur mesure générée sur le même PC (`local-music`, ACE-Step 1.5, boucles de 2 min à 2 min 40 sans coupure, 2 ou 3
 versions, à la préparation seulement, jamais pendant une partie) : [musique générée](docs/music.md).
 Bibliothèque libre de droits du pupitre d'ambiance (musiques et bruitages par ambiance et style, licence vérifiée
 piste par piste, embarquée dans l'image ; hors Docker : `rpg-media library fetch`) : [bibliothèque](docs/library.md) ;

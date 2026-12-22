@@ -74,7 +74,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
-| `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 2 à 3 min ; processus à part, voir [musique générée](music.md) |
+| `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
 
 Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
 « MJ seul »). rpg-media traduit tout échec en `provider_unavailable`.
