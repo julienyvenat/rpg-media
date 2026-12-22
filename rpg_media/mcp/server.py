@@ -138,7 +138,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             return job_view(job,queue)
         return await invoke(ctx,'generate_sound',operation)
 
-    @server.tool(description='Musique de scène générée sur le PC de calcul local (ACE-Step 1.5), quand les banques de sons n’ont rien qui colle : préparation seulement (service media:prepare, universe_ref), instrumental, boucle de 2 min à 2 min 40 sans coupure, 2 ou 3 versions (music.versions) à faire écouter au créateur ; seed pour une autre version. Dernière priorité de la file, jamais pendant une partie : le job attend la fin de la partie. PC absent : provider_unavailable ; boucle impossible : loop_not_found ; la bibliothèque libre reste la source. fake-music est une fixture.')
+    @server.tool(description='Musique de scène générée sur le PC de calcul local (ACE-Step 1.5), quand les banques de sons n’ont rien qui colle : préparation seulement (service media:prepare, universe_ref), instrumental, boucle de 2 min à 2 min 40 sans coupure (ou, avec music.song, une chanson chantée en FR ou en EN, jamais sans paroles validées par le créateur : approval.lyrics_sha256 = sha256 des paroles, sinon lyrics_not_approved), 2 ou 3 versions (music.versions) à faire écouter au créateur ; seed pour une autre version. Dernière priorité de la file, jamais pendant une partie : le job attend la fin de la partie. PC absent : provider_unavailable ; boucle impossible : loop_not_found ; la bibliothèque libre reste la source. fake-music est une fixture.')
     async def generate_music(body:MusicGeneration,ctx:Context) -> CallToolResult:
         async def operation():
             job=await queue.submit(body,principal(ctx,'media:generate'))

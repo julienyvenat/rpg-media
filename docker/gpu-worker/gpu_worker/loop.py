@@ -148,6 +148,30 @@ def make_loop(audio, sr: int):
     return None
 
 
+MIN_SONG_S = 30.0
+SONG_FADE_S = 3.0
+
+
+def make_song(audio, sr: int):
+    """Chanson (lot 5) : pas de boucle. Les silences de bord sont retirés ; au-delà de MAX_LOOP_S (plafond des assets),
+    la fin est fondue en SONG_FADE_S. Rend (chanson, {"duration_s", "start_s"}) ou None si le morceau est inutilisable
+    (non fini, ou moins de MIN_SONG_S de son) : une autre graine."""
+    data = np.asarray(audio, dtype=np.float32)
+    data = data if data.ndim == 2 else data[None, :]
+    mono = data.mean(axis=0)
+    if not np.all(np.isfinite(mono)):
+        return None
+    first = int(edge_silence(mono, sr, False) * sr)
+    end = len(mono) - int(edge_silence(mono, sr, True) * sr)
+    if end - first < MIN_SONG_S * sr:
+        return None
+    song = data[:, first:min(end, first + int(MAX_LOOP_S * sr))].copy()
+    if end - first > MAX_LOOP_S * sr:
+        fade = int(SONG_FADE_S * sr)
+        song[:, -fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+    return song, {"duration_s": song.shape[1] / sr, "start_s": first / sr}
+
+
 def wav(loop, sr: int) -> bytes:
     """WAV PCM 16 bits : un format sans délai d'encodeur, qui boucle à l'échantillon près (le MP3 ajoute un silence)."""
     import io

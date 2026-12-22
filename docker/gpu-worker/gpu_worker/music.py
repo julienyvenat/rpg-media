@@ -5,8 +5,10 @@ lance ce processus, qui charge ACE-Step 1.5, génère, prépare la boucle et se 
 du bureau. Il tourne dans son propre environnement Python (`/opt/music`, Python 3.12) : ACE-Step 1.5 exige d'autres
 versions de bibliothèques que les voix et les images.
 
-Entrée (JSON sur stdin) : `{"prompt", "bpm", "seeds", "out"}`. Sortie dans `out` : `loop.wav` et `result.json`
-(`{"seed", "duration_s", "jump_db", …}` ou `{"error": "loop_not_found"}`). Jamais le prompt dans les journaux.
+Entrée (JSON sur stdin) : `{"prompt", "bpm", "seeds", "out"}`, plus `lyrics` et `vocal_language` pour une chanson
+(lot 5). Sortie dans `out` : `loop.wav` et `result.json` (`{"seed", "duration_s", "jump_db", …}`, `{"seed", "song":
+true, "duration_s", "start_s"}` pour une chanson, ou `{"error": "loop_not_found"}`). Jamais le prompt ni les paroles
+dans les journaux.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ REPO = "ACE-Step/Ace-Step1.5"
 REVISION = "19671f406d603126926c1b7e2adc169acbcade22"
 CHECKPOINTS = Path(os.environ.get("GPU_MUSIC_CHECKPOINTS", "/cache/musique/ace15"))
 REQUEST_S = 180.0  # MG-8 : 3 min demandées, la boucle en garde au moins 2 après la coupe
+SONG_S = 120.0  # chanson (lot 5) : 2 min, sous le plafond des assets ; le banc chantait 60 s
 VRAM_MARGIN_BYTES = 256 * 1024 * 1024
 
 
@@ -59,13 +62,15 @@ def load(path: Path):
     return dit
 
 
-def generate(dit, prompt: str, bpm: int | None, seed: int):
-    """(audio (canaux, échantillons) float32, fréquence) ; instrumental (MG-12 : chansons au lot 5)."""
+def generate(dit, prompt: str, bpm: int | None, seed: int, lyrics: str | None = None, vocal_language: str | None = None):
+    """(audio (canaux, échantillons) float32, fréquence) ; instrumental, ou chanté avec des paroles (MG-12, réglages
+    du banc : `music_case.py`)."""
     from acestep.inference import GenerationConfig, GenerationParams, generate_music
 
-    params = GenerationParams(caption=prompt, lyrics="[Instrumental]", instrumental=True, vocal_language="unknown",
-                              bpm=bpm, duration=REQUEST_S, inference_steps=8, shift=3.0, seed=seed, thinking=False,
-                              use_cot_caption=False, use_cot_language=False)
+    params = GenerationParams(caption=prompt, lyrics=lyrics or "[Instrumental]", instrumental=lyrics is None,
+                              vocal_language=vocal_language or "unknown", bpm=bpm,
+                              duration=SONG_S if lyrics else REQUEST_S, inference_steps=8, shift=3.0, seed=seed,
+                              thinking=False, use_cot_caption=False, use_cot_language=False)
     config = GenerationConfig(batch_size=1, use_random_seed=False, seeds=[seed])
     result = generate_music(dit, None, params, config, save_dir=None)
     if not result.success or not result.audios:
@@ -91,7 +96,16 @@ def run(job: dict, *, engine=None) -> dict:
     out = Path(job["out"])
     load_model, generate_audio = engine or ((lambda: load(download())), generate)
     dit = load_model()
+    lyrics = job.get("lyrics")
     for seed in job["seeds"]:
+        if lyrics:  # chanson : jamais coupée en boucle, une coupe tomberait au milieu d'un vers
+            audio, sr = resampled(*generate_audio(dit, job["prompt"], job.get("bpm"), seed, lyrics,
+                                                  job.get("vocal_language")))
+            sung = loop.make_song(audio, sr)
+            if sung is not None:
+                (out / "loop.wav").write_bytes(loop.wav(sung[0], sr))
+                return {"seed": seed, "song": True, **sung[1]}
+            continue
         audio, sr = resampled(*generate_audio(dit, job["prompt"], job.get("bpm"), seed))
         made = loop.make_loop(audio, sr)
         if made is not None:

@@ -136,16 +136,24 @@ class LocalMusicProvider(LocalGpu, MusicProvider):
         super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=max_bytes)
 
     async def generate(self, request, *, seed):
-        data, headers = await self.exchange("/music", {"prompt": request.prompt(), "seed": seed, "bpm": request.bpm})
+        request.check_lyrics()
+        body = {"prompt": request.prompt(), "seed": seed, "bpm": request.bpm}
+        if request.song:  # chanson (lot 5) : paroles validées, chantées dans leur langue, sans boucle
+            body |= {"lyrics": request.song.lyrics, "vocal_language": request.song.lang}
+            names = (("duration_s", "x-song-seconds"), ("start_s", "x-song-start"))
+        else:
+            names = (("duration_s", "x-loop-seconds"), ("start_s", "x-loop-start"), ("cut_s", "x-loop-cut"),
+                     ("jump_db", "x-loop-jump-db"), ("similarity", "x-loop-similarity"))
+        data, headers = await self.exchange("/music", body)
         try:
-            measures = {key: float(headers["x-loop-" + name]) for key, name in (
-                ("duration_s", "seconds"), ("start_s", "start"), ("cut_s", "cut"), ("jump_db", "jump-db"),
-                ("similarity", "similarity"))}
+            measures = {key: float(headers[name]) for key, name in names}
             used = int(headers["x-music-seed"])
             if not all(math.isfinite(value) for value in measures.values()) or not 0 <= used < 2**31:
                 raise ValueError
         except Exception:
             raise ProviderError("provider_invalid_response") from None
+        if request.song:
+            return MusicResult(data, "audio/wav", self.name, self.model, used, song=measures)
         return MusicResult(data, "audio/wav", self.name, self.model, used, measures)
 
 

@@ -5,18 +5,47 @@ Le vrai fournisseur (`local-music`, ACE-Step 1.5 sur la GTX 1080) est dans `loca
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
+import hashlib
 import io
 import math
 import struct
 from typing import Literal
 import wave
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .images import ProviderError
 
 VERSION_SEED_STRIDE = 7919  # graines des versions d'une demande : seed, seed + 7919, seed + 2 × 7919
+VOCALS = {"fr": "French", "en": "English"}
+
+
+class LyricsApproval(BaseModel):
+    """Validation des paroles par le créateur (MG-13) : qui, quand, et l'empreinte des paroles validées, mot pour mot."""
+    model_config = ConfigDict(extra="forbid")
+    by: str = Field(pattern=r"^user/[A-Za-z0-9_-]+$", max_length=200)  # un humain du Studio
+    at: datetime
+    lyrics_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class Song(BaseModel):
+    """Paroles d'une chanson du monde du jeu (MG-12), écrites par l'IA depuis le lore et validées par le créateur avant
+    la génération (MG-13). Le codex ne la soumet qu'une fois validée et passée au filtre des lignes (MG-14)."""
+    model_config = ConfigDict(extra="forbid")
+    lyrics: str = Field(min_length=1, max_length=4000)
+    lang: Literal["en", "fr"]
+    approval: LyricsApproval
+
+    def approved(self) -> bool:
+        return hashlib.sha256(self.lyrics.encode()).hexdigest() == self.approval.lyrics_sha256
+
+    @model_validator(mode="after")
+    def approved_lyrics(self):
+        if not self.approved():
+            raise ValueError("lyrics_not_approved")
+        return self
 
 
 class MusicRequest(BaseModel):
@@ -33,11 +62,20 @@ class MusicRequest(BaseModel):
     bpm: int | None = Field(default=None, ge=40, le=220)
     versions: int = Field(default=3, ge=2, le=3)
     seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    song: Song | None = None  # chanson (MG-12, lot 5) ; par défaut, instrumental
 
     def prompt(self) -> str:
-        """Légende donnée au modèle : la scène, le style, puis instrumental et bouclable (MG-12 : sans paroles)."""
-        return ", ".join(part for part in (self.description, self.style, "instrumental", "loopable background music")
-                         if part)
+        """Légende donnée au modèle : la scène, le style, puis instrumental et bouclable ; pour une chanson, la langue du
+        chant à la place (une chanson n'est pas bouclée)."""
+        tail = ((f"song with clear {VOCALS[self.song.lang]} vocals",) if self.song
+                else ("instrumental", "loopable background music"))
+        return ", ".join(part for part in (self.description, self.style, *tail) if part)
+
+    def check_lyrics(self):
+        """Garde du fournisseur : jamais de chant sans paroles validées, même pour une demande construite sans
+        validation (MG-13)."""
+        if self.song is not None and not (isinstance(self.song.approval, LyricsApproval) and self.song.approved()):
+            raise ProviderError("lyrics_not_approved")
 
     def seeds(self) -> list[int]:
         return [(self.seed + index * VERSION_SEED_STRIDE) % 2**31 for index in range(self.versions)]
@@ -51,6 +89,7 @@ class MusicResult:
     model: str
     seed: int
     loop: dict = field(default_factory=dict)
+    song: dict = field(default_factory=dict)  # chanson : durée et début (pas de boucle)
     cost_amount: Decimal = Decimal("0")
     cost_currency: str = "EUR"
 
@@ -84,6 +123,7 @@ class FakeMusicProvider(MusicProvider):
         self.calls: list[tuple[str, int]] = []
 
     async def generate(self, request, *, seed):
+        request.check_lyrics()
         self.calls.append((request.prompt(), seed))
         if self.fail:
             raise ProviderError(self.fail)
@@ -98,6 +138,9 @@ class FakeMusicProvider(MusicProvider):
             file.setsampwidth(2)
             file.setframerate(rate)
             file.writeframes(frames)
+        if request.song:
+            return MusicResult(output.getvalue(), "audio/wav", self.name, self.model, seed,
+                               song={"duration_s": float(seconds), "start_s": 0.0})
         return MusicResult(output.getvalue(), "audio/wav", self.name, self.model, seed,
                            {"duration_s": float(seconds), "start_s": 0.0, "cut_s": float(seconds), "jump_db": 0.0,
                             "similarity": 1.0})

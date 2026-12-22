@@ -42,6 +42,8 @@ MUSIC_PRIORITY = -1
 MUSIC_HOLD_SECONDS = 60.0  # partie en cours : la musique attend, le hub est relu au plus une fois par minute
 
 
+SONG_SUBMITTER = "service/codex"  # seul demandeur des chansons (docs/music.md, lot 5)
+
 class JobError(ValueError):
     def __init__(self, code):
         self.code = code
@@ -584,6 +586,9 @@ class JobQueue:
         if (generation.priority != "normal" or generation.music is not None) and not prepare:
             # Seule la préparation (service media:prepare) passe devant la file ou génère de la musique (MG-3).
             raise JobError("forbidden")
+        if generation.music is not None and generation.music.song is not None and principal.get("sub") != SONG_SUBMITTER:
+            # Chansons (lot 5, MG-13) : seul le codex, qui tient la validation des paroles par le créateur, les soumet.
+            raise JobError("forbidden")
         if prepare and (generation.personal_model_id or delegator is not None
                         or not UNIVERSE_REF.fullmatch(generation.universe_ref or "")):
             raise JobError("universe_required" if not generation.personal_model_id and delegator is None else "forbidden")
@@ -1086,6 +1091,8 @@ class JobQueue:
                         "preparation":True,"review":"to_review","version":index+1,"version_count":request.versions,
                         "seed":result.seed,"scene_ref":request.scene_ref,"style":request.style,
                         "duration_seconds":duration,"loop":result.loop}
+            if request.song:  # paroles validées et leur langue, gardées avec chaque version (§9, MG-13)
+                parameters["song"]=request.song.model_dump(mode="json")
             provenance={**payload["provenance"],"source":provider.source,"license":provider.license}
             entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
                 owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],
