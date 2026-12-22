@@ -22,10 +22,12 @@ from sqlmodel import Session, SQLModel, select
 from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
-from rpg_media.providers.local_gpu import LocalImageProvider, LocalSpeechProvider
+from rpg_media.providers.local_gpu import LocalImageProvider, LocalMusicProvider, LocalSpeechProvider
+from rpg_media.providers.music import MusicProvider, MusicRequest
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
 from .observability import CONTEXT, begin, bind, current_request_id
+from .game_activity import GameActivity
 from .sante import AI_PROVIDERS
 from .models import Asset, BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
 from .storage import AssetStore
@@ -35,6 +37,9 @@ from rpg_media.providers.personal_image import PersonalImageProvider, validate_p
 
 
 PRIORITIES = {"normal": 0, "anticipated": 1}
+# CDC Musique générée en local (MG-3, ID-11) : la musique passe après tout job voix ou image, jamais pendant une partie.
+MUSIC_PRIORITY = -1
+MUSIC_HOLD_SECONDS = 60.0  # partie en cours : la musique attend, le hub est relu au plus une fois par minute
 
 
 class JobError(ValueError):
@@ -48,6 +53,7 @@ class Generation(BaseModel):
     image: ImageRequest | None = None
     speech: SpeechRequest | None = None
     sound: SoundRequest | None = None
+    music: MusicRequest | None = None
     provider: str = Field(min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
@@ -61,7 +67,7 @@ class Generation(BaseModel):
 
     @model_validator(mode="after")
     def bounded_provenance(self):
-        if [self.image, self.speech, self.sound].count(None) != 2:
+        if [self.image, self.speech, self.sound, self.music].count(None) != 3:
             raise ValueError("Exactly one generation kind required")
         if self.image is None and self.style_id is not None:
             raise ValueError("Image style cannot apply to speech")
@@ -157,8 +163,12 @@ def committed_micros(session):
 
 class JobQueue:
     def __init__(self, store: AssetStore, providers: dict[str, ImageProvider | SpeechProvider], *,
-                 membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None, voices=None):
+                 membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None, voices=None,
+                 game_activity=None):
         self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
+        # Partie en cours ? (musique générée, MG-3) ; sans contrôle configuré, la musique locale attend toujours.
+        self.game_activity = game_activity or GameActivity(None, None)
+        self.background_hold = 0.0
         from .visibility import AssetVisibility
         self.visibility = AssetVisibility(store, self)
         self.styles = styles or StyleCatalog()
@@ -396,6 +406,15 @@ class JobQueue:
     async def resolve_generation(self, generation):
         if generation.personal_model_id:
             return generation
+        if generation.music is not None:
+            if generation.provider == "default":
+                generation = generation.model_copy(update={"provider": "local-music"})
+            provider = self.providers.get(generation.provider)
+            if not isinstance(provider, MusicProvider):
+                raise JobError("provider_unavailable" if provider is None else "unsupported_operation")
+            if generation.model is not None and generation.model != provider.model:
+                raise JobError("model_not_approved")
+            return generation
         if generation.sound is not None:
             if generation.provider == "default":
                 generation = generation.model_copy(update={"provider": "sound-banks"})
@@ -512,6 +531,13 @@ class JobQueue:
             requests=[image]
             content={"image":image.model_dump(mode="json"),"input_prompt":generation.image.prompt}
             kind="image"
+        elif generation.music is not None:
+            if not isinstance(provider,MusicProvider):
+                raise JobError("unsupported_operation")
+            requests=[generation.music]
+            content={"music":generation.music.model_dump(mode="json")}
+            style=None
+            kind="music"
         elif generation.sound is not None:
             if not isinstance(provider,SoundBank):
                 raise JobError("unsupported_operation")
@@ -555,8 +581,9 @@ class JobQueue:
 
     async def submit(self, generation: Generation, principal: dict, *, delegator: dict | None = None) -> Job:
         prepare = await self.authorize(principal, generation.campaign_ref, submitting=True) == "prepare"
-        if generation.priority != "normal" and not prepare:
-            raise JobError("forbidden")  # seule la préparation (service media:prepare) passe devant la file
+        if (generation.priority != "normal" or generation.music is not None) and not prepare:
+            # Seule la préparation (service media:prepare) passe devant la file ou génère de la musique (MG-3).
+            raise JobError("forbidden")
         if prepare and (generation.personal_model_id or delegator is not None
                         or not UNIVERSE_REF.fullmatch(generation.universe_ref or "")):
             raise JobError("universe_required" if not generation.personal_model_id and delegator is None else "forbidden")
@@ -588,7 +615,7 @@ class JobQueue:
             await self.authorize(principal, generation.campaign_ref, submitting=True)
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            priority = PRIORITIES[generation.priority]
+            priority = MUSIC_PRIORITY if generation.music is not None else PRIORITIES[generation.priority]
             existing = session.exec(select(Job).where(Job.request_fingerprint==fingerprint, Job.status!="failed")).first()
             if existing:
                 if existing.status == "queued" and existing.priority < priority:
@@ -755,11 +782,14 @@ class JobQueue:
         with Session(self.store.engine) as session:
             return session.get(Job, job.id)
 
-    def claim(self):
+    def claim(self, background=True):
+        """Le prochain job : anticipés, puis ordinaires, puis musique (`background`), chacun dans l'ordre d'arrivée."""
         with Session(self.store.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            job = session.exec(select(Job).where(Job.status=="queued")
-                               .order_by(Job.priority.desc(), Job.created_at, Job.id)).first()
+            query = select(Job).where(Job.status=="queued")
+            if not background:
+                query = query.where(Job.priority >= 0)
+            job = session.exec(query.order_by(Job.priority.desc(), Job.created_at, Job.id)).first()
             if job is None:
                 return None
             job.status="running"
@@ -805,8 +835,17 @@ class JobQueue:
             session.add(reservation)
             session.commit()
 
+    def requeue(self, ident):
+        """Job musique en attente (partie en cours, job prioritaire arrivé, worker arrêté) : il repart en file avec ses
+        versions déjà faites et reprend à la suivante."""
+        with Session(self.store.engine) as session:
+            job = session.get(Job, ident)
+            job.status, job.updated_at = "queued", datetime.now(timezone.utc)
+            session.add(job)
+            session.commit()
+
     async def run_one(self):
-        job=await asyncio.to_thread(self.claim)
+        job=await asyncio.to_thread(self.claim, time.monotonic() >= self.background_hold)
         if job is None:
             return False
         # Persisted job: its lines and outgoing calls carry the submitting request id (fresh one for older rows).
@@ -839,6 +878,14 @@ class JobQueue:
                     provider=copy(provider)
             if provider is None or (provider.name,provider.model,provider.config_version)!=(payload["provider_name"],payload["model"],payload["provider_version"]):
                 raise JobError("provider_configuration_changed")
+            if payload.get("kind")=="music":
+                sent=True
+                assets=await self.music_assets(job,payload,provider)
+                if assets is None:
+                    await asyncio.to_thread(self.requeue,job.id)
+                    return False
+                await asyncio.to_thread(self.finish,job.id,assets=assets,actual=0)
+                return True
             if payload.get("kind")=="sound":
                 sent=True
                 assets=await self.sound_assets(job,payload,provider)
@@ -943,6 +990,9 @@ class JobQueue:
             assets=await asyncio.to_thread(self.store.create_many,entries)
             await asyncio.to_thread(self.finish,job.id,assets=assets,actual=actual,personal_actual=personal_actual)
         except asyncio.CancelledError:
+            if job.request.get("kind")=="music":
+                await asyncio.to_thread(self.requeue,job.id)  # gratuit et sans effet de bord : il reprendra
+                raise
             # No automatic replay of an interrupted, possibly billable call.
             await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual,personal_actual=personal_actual)
             raise
@@ -997,11 +1047,79 @@ class JobQueue:
             cost_amount=Decimal("0"),cost_currency="EUR",provenance=provenance,generation_parameters=parameters))
         return await asyncio.to_thread(self.store.create_many,[entry])
 
+    async def music_assets(self, job, payload, provider):
+        """Les versions d'une demande de musique (MG-6) ; None si le job doit attendre (report).
+
+        Chaque version finie devient un asset tout de suite et reste acquise (`music_done` dans la demande) : avant chaque
+        version, le job cède la place à un job voix, image ou son arrivé entre-temps (dernière priorité, MG-3), et sur le
+        PC de calcul il attend qu'aucune partie ne soit en cours ; il repart en file et reprend à la version suivante.
+        PC éteint : échec rapide, la bibliothèque libre reste la source."""
+        request=MusicRequest.model_validate(payload["music"])
+        local=isinstance(provider,LocalMusicProvider)
+        done={index:ident for index,ident in payload.get("music_done",[])}
+        for index,seed in enumerate(request.seeds()):
+            if index in done:
+                continue
+            if await asyncio.to_thread(self.foreground_waiting):
+                return None
+            if local and not await self.game_activity.free():
+                self.background_hold=time.monotonic()+MUSIC_HOLD_SECONDS
+                return None
+            await self.authorize(payload["identity"],job.campaign_ref)
+            try:
+                if local and not await provider.available():
+                    raise ProviderError("provider_unavailable")
+                result=await self.measured(job,provider.generate(request,seed=seed))
+            except ProviderError as exc:
+                if exc.code != "loop_not_found":
+                    if sum(1 for ident in done.values() if ident) >= 2:
+                        break  # deux versions déjà faites : on les propose plutôt que d'échouer
+                    raise
+                done[index]=None  # même après une seconde graine : la version manque, les autres restent proposées
+                await asyncio.to_thread(self.record_music,job.id,done)
+                continue
+            if result.provider!=provider.name or result.model!=provider.model or result.cost_amount!=0:
+                raise JobError("provider_contract_violation")
+            duration=validate_audio(result.content,result.mime)
+            title=f"{request.description} — version {index+1}"
+            parameters={"provider_config_version":provider.config_version,"request":request.model_dump(mode="json"),
+                        "preparation":True,"review":"to_review","version":index+1,"version_count":request.versions,
+                        "seed":result.seed,"scene_ref":request.scene_ref,"style":request.style,
+                        "duration_seconds":duration,"loop":result.loop}
+            provenance={**payload["provenance"],"source":provider.source,"license":provider.license}
+            entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
+                owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],
+                prompt=request.description,provider=result.provider,model=result.model,lang=request.lang,
+                title={"en":title,"fr":title},cost_amount=Decimal("0"),cost_currency="EUR",provenance=provenance,
+                generation_parameters=parameters))
+            done[index]=(await asyncio.to_thread(self.store.create_many,[entry]))[0].id
+            await asyncio.to_thread(self.record_music,job.id,done)
+        idents=[done[index] for index in sorted(done) if done[index]]
+        if len(idents) < 2:
+            raise ProviderError("loop_not_found")
+        with Session(self.store.engine) as session:
+            return [session.get(Asset,ident) for ident in idents]
+
+    def foreground_waiting(self):
+        """Un job voix, image ou son attend : la musique lui cède la carte entre deux versions."""
+        with Session(self.store.engine) as session:
+            return session.exec(select(Job.id).where(Job.status=="queued",Job.priority>=0)).first() is not None
+
+    def record_music(self, ident, done):
+        with Session(self.store.engine) as session:
+            job=session.get(Job,ident)
+            job.request={**job.request,"music_done":[[index,done[index]] for index in sorted(done)]}
+            session.add(job)
+            session.commit()
+
     def recover(self):
         with Session(self.store.engine) as session:
             for job in session.exec(select(Job).where(Job.status=="running")).all():
-                job.status="failed"
-                job.error_code="worker_interrupted"
+                if (job.request or {}).get("kind")=="music":
+                    job.status="queued"  # musique : rien de facturable, les versions faites restent, elle reprend
+                else:
+                    job.status="failed"
+                    job.error_code="worker_interrupted"
                 job.updated_at=datetime.now(timezone.utc)
                 session.add(job)
             session.commit()

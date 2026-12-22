@@ -23,6 +23,7 @@ from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
+from rpg_media.providers.music import MusicRequest
 from rpg_media.providers.sound_banks import SoundRequest
 from .views import AssetPage, JobView, StylePage
 
@@ -45,6 +46,15 @@ class SoundGeneration(Generation):
     image: None = None
     speech: None = None
     # "default": the configured sound banks (operator catalog, then Freesound).
+    provider: str = Field(default="default",min_length=1,max_length=100)
+
+
+class MusicGeneration(Generation):
+    music: MusicRequest
+    image: None = None
+    speech: None = None
+    sound: None = None
+    # "default": the local GPU server (ACE-Step 1.5), the only real music provider; fake-music for tests.
     provider: str = Field(default="default",min_length=1,max_length=100)
 
 
@@ -281,6 +291,13 @@ def register_routes(app, queue, store):
 
     @app.post('/api/v1/sounds',status_code=202,response_model=JobView,response_model_exclude_unset=True)
     async def sound(body:SoundGeneration,response:Response,principal=Depends(generate_principal)):
+        job=await queue.submit(body,principal)
+        response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
+        response.headers['Cache-Control']='no-store'
+        return job_view(job,queue)
+
+    @app.post('/api/v1/music',status_code=202,response_model=JobView,response_model_exclude_unset=True)
+    async def music(body:MusicGeneration,response:Response,principal=Depends(generate_principal)):
         job=await queue.submit(body,principal)
         response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
         response.headers['Cache-Control']='no-store'

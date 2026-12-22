@@ -3,7 +3,8 @@ import os
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
-from .local_gpu import LocalCutout, LocalImageProvider, LocalSpeechProvider, LocalWallDetector
+from .local_gpu import LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
+from .music import FakeMusicProvider
 from .openrouter_speech import OpenRouterSpeechProvider
 from .sound_banks import CatalogSoundBank, FakeSoundBank, FreesoundBank, SoundBanks
 
@@ -43,7 +44,7 @@ def configured_providers():
     if live not in ("piper-speech", "openai-speech", "fake-speech"):
         raise ValueError("Invalid live speech provider")
     providers=ProviderRegistry({"fake-image":FakeImageProvider(),"fake-speech":FakeSpeechProvider(),
-                               "fake-sound-bank":FakeSoundBank()},
+                               "fake-sound-bank":FakeSoundBank(),"fake-music":FakeMusicProvider()},
                               image_models=models,default_image_model=default, speech_models=speech_models,default_speech_model=speech_default,
                               live_speech_provider=live)
     piper = os.environ.get("MEDIA_PIPER_URL")
@@ -57,6 +58,8 @@ def configured_providers():
         timeout = float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600"))
         providers["local-speech"] = LocalSpeechProvider(url=gpu, timeout=timeout)
         providers["local-image"] = LocalImageProvider(url=gpu, timeout=timeout)
+        # Musique générée (lot 1) : un morceau prend chargement compris environ 1 min, plus une seconde graine au besoin.
+        providers["local-music"] = LocalMusicProvider(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_MUSIC_TIMEOUT", "1800")))
     # Paid option (VOX-5): off unless enabled explicitly; MEDIA_BUDGET_EUR (default 0) still bounds every call.
     enabled = os.environ.get("MEDIA_OPENAI_SPEECH_ENABLED", "false")
     if enabled not in ("true", "false"):

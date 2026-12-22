@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     U2NET_HOME=/cache/u2net
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-pip sox libsox-fmt-all libsndfile1 ffmpeg \
+    && apt-get install -y --no-install-recommends python3 python3-pip git sox libsox-fmt-all libsndfile1 ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt constraints.txt /worker/
@@ -17,6 +17,23 @@ COPY requirements.txt constraints.txt /worker/
 RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
 # Roues uniquement : aucune compilation de paquet source dans l'image.
 RUN pip3 install --only-binary=:all: -c /worker/constraints.txt -r /worker/requirements.txt
+
+# Musique générée (CDC Musique générée en local, lot 1) : ACE-Step 1.5 demande Python 3.11 ou plus et d'autres versions
+# de transformers et diffusers que les voix. Il tourne dans un processus à part (gpu_worker/music.py), avec son propre
+# Python 3.12 (uv) et ses dépendances, comme l'image du banc (rpg-platform bench/gpu/Dockerfile.music).
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+RUN pip3 install uv==0.14.0 && uv venv --python 3.12 /opt/music
+RUN uv pip install --python /opt/music/bin/python --index-url https://download.pytorch.org/whl/cu126 \
+    torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
+COPY requirements-music.txt constraints-music.txt /worker/
+RUN uv pip install --python /opt/music/bin/python --only-binary :all: -c /worker/constraints-music.txt \
+    -r /worker/requirements-music.txt
+# Code d'ACE-Step 1.5 figé (même commit que le banc) ; nano-vllm est vendu dans son dépôt.
+ARG ACESTEP_COMMIT=2e59c9d00d62c86ddb3d3b779203a20663f001f7
+RUN git clone -q https://github.com/ace-step/ACE-Step-1.5 /opt/ace-step \
+    && git -C /opt/ace-step checkout -q $ACESTEP_COMMIT \
+    && uv pip install --python /opt/music/bin/python --no-deps -e /opt/ace-step \
+       -e /opt/ace-step/acestep/third_parts/nano-vllm
 
 COPY gpu_worker /worker/gpu_worker
 WORKDIR /worker

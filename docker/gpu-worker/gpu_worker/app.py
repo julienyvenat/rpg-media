@@ -55,6 +55,18 @@ class ImageBody(BaseModel):
         return self
 
 
+class MusicBody(BaseModel):
+    """Morceau instrumental en boucle (CDC Musique générée en local, lot 1) ; durée fixée par le serveur (MG-8)."""
+    model_config = ConfigDict(extra="forbid")
+    prompt: str = Field(min_length=1, max_length=2000)
+    seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    bpm: int | None = Field(default=None, ge=40, le=220)
+
+
+class LoopNotFound(Exception):
+    """Aucun point de coupe ne donne une boucle sans coupure, même avec une autre graine (MG-8)."""
+
+
 class WallsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     image: str = Field(min_length=4, max_length=MAX_MAP_BYTES * 4 // 3 + 4)
@@ -79,7 +91,8 @@ def gpu_memory() -> tuple[int | None, int | None]:
 
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes, walls()
-    returning raw line segments of a map image and cutout() returning a transparent PNG (blocking)."""
+    returning raw line segments of a map image, cutout() returning a transparent PNG and music() returning a WAV loop
+    with its measures (blocking)."""
     app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
     lock = threading.Lock()
@@ -92,6 +105,8 @@ def create_app(backend) -> FastAPI:
         # A single queue: the card never holds two models, and requests wait their turn.
         try:
             return await asyncio.to_thread(locked, function, *args)
+        except LoopNotFound:
+            raise HTTPException(409, "loop_not_found") from None
         except Exception:
             LOG.exception("generation failed")  # never the text or prompt: they can be GM-only
             raise HTTPException(500, "generation_failed") from None
@@ -136,6 +151,17 @@ def create_app(backend) -> FastAPI:
     async def image(body: ImageBody):
         picture = await exclusive(backend.image, body.prompt, body.width, body.height, body.seed)
         return Response(picture, media_type="image/png")
+
+    @app.post("/music")
+    async def music(body: MusicBody):
+        # Même file que la voix et l'image : le moteur décharge leur modèle, puis la musique tourne dans un autre
+        # processus, qui rend la carte en se terminant.
+        audio, measures = await exclusive(backend.music, body.prompt, body.bpm, body.seed)
+        headers = {"X-Music-Seed": str(measures["seed"])}
+        headers.update({"X-Loop-" + name: f"{measures[key]:.3f}" for name, key in (
+            ("Seconds", "duration_s"), ("Start", "start_s"), ("Cut", "cut_s"), ("Jump-Db", "jump_db"),
+            ("Similarity", "similarity"))})
+        return Response(audio, media_type="audio/wav", headers=headers)
 
     @app.post("/walls")
     async def walls(body: WallsBody):

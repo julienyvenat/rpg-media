@@ -14,14 +14,14 @@ from pydantic import Field, ValidationError
 from rpg_kit.identity import require_scope
 from rpg_kit.secrets import read_token_file
 
-from rpg_media.api.media import ImageGeneration, SoundGeneration, SpeechGeneration, asset_view, job_view, styles_view
+from rpg_media.api.media import ImageGeneration, MusicGeneration, SoundGeneration, SpeechGeneration, asset_view, job_view, styles_view
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.observability import CONTEXT, LOGGER, begin, current_request_id
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','generate_music','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -137,6 +137,13 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             job=await queue.submit(body,principal(ctx,'media:generate'))
             return job_view(job,queue)
         return await invoke(ctx,'generate_sound',operation)
+
+    @server.tool(description='Musique de scène générée sur le PC de calcul local (ACE-Step 1.5), quand les banques de sons n’ont rien qui colle : préparation seulement (service media:prepare, universe_ref), instrumental, boucle de 2 min à 2 min 40 sans coupure, 2 ou 3 versions (music.versions) à faire écouter au créateur ; seed pour une autre version. Dernière priorité de la file, jamais pendant une partie : le job attend la fin de la partie. PC absent : provider_unavailable ; boucle impossible : loop_not_found ; la bibliothèque libre reste la source. fake-music est une fixture.')
+    async def generate_music(body:MusicGeneration,ctx:Context) -> CallToolResult:
+        async def operation():
+            job=await queue.submit(body,principal(ctx,'media:generate'))
+            return job_view(job,queue)
+        return await invoke(ctx,'generate_music',operation)
 
     @server.tool(description='Lire un job par UUID, attendre au plus 30 secondes. Propriétaire ou MJ seulement ; audio complet en segments ordonnés, jamais publication partielle.')
     async def get_job(ident:UUID,ctx:Context,wait_seconds:Annotated[int,Field(ge=0,le=30)]=0) -> CallToolResult:
