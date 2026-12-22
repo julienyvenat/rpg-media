@@ -79,7 +79,8 @@ class FakeMusicProvider(MusicProvider):
     license = "CC0-1.0"
 
     def __init__(self, fail: str | None = None):
-        self.fail, self.calls = fail, []
+        self.fail = fail
+        self.calls: list[tuple[str, int]] = []
 
     async def generate(self, request, *, seed):
         self.calls.append((request.prompt(), seed))

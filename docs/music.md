@@ -1,0 +1,152 @@
+# Musique générée en local (lot 1)
+
+CDC « Musique générée en local » v1.1, lot 1 (MG-3, MG-6, MG-7, MG-8, §7, §9). Quand les banques de sons n'ont rien
+qui colle, la préparation du scénario fait générer un morceau **instrumental** sur mesure par le PC de calcul local
+(GTX 1080), en 2 ou 3 versions que le créateur écoutera dans le Studio du codex (lot 2). La musique générée **complète**
+la bibliothèque libre sans la remplacer (MG-1) : si elle est impossible, la bibliothèque libre reste la source.
+
+Modèle retenu par le banc du 22/12/2026 (`rpg-platform/docs/banc-musique-gtx1080-2026-12-22.md`) : **ACE-Step 1.5
+turbo**, licence MIT (code, poids et morceaux), en **bf16 avec délestage sur le processeur** (le fp16 donne des NaN, tout
+sur la carte ne tient pas) : environ 11 s de chargement, 37 s de calcul pour 150 s de musique, 6,3 Gio de VRAM.
+
+Code : `providers/music.py` (demande, faux fournisseur), `providers/local_gpu.py` (`LocalMusicProvider`),
+`core/jobs.py` (file), `core/game_activity.py` (partie en cours ?), `docker/gpu-worker/gpu_worker/{music,loop}.py`
+(serveur). Tests : `tests/test_music.py`, `tests/test_music_loop.py`, `tests/test_gpu_worker.py`.
+
+## Demande : `POST /api/v1/music` (outil MCP `generate_music`)
+
+Réservée à l'autorité de préparation (jeton **service** `media:prepare`, `universe_ref` obligatoire, sans campagne ;
+voir [préparation](preparation.md)) : tout autre demandeur reçoit `forbidden`, un joueur ou un MJ n'en génère jamais.
+
+```json
+{"music": {"description": "chant elfique mélancolique", "style": "high fantasy, mystérieux, harpe celtique",
+           "scene_ref": "codex:scene/phare-nuit", "lang": "fr", "bpm": 70, "versions": 3, "seed": 0},
+ "provider": "default", "universe_ref": "codex:universe/brumes"}
+```
+
+| Champ | Rôle |
+|---|---|
+| `description` | Ce que la scène demande (500 caractères au plus). Devient le `prompt` et le titre des versions. |
+| `style` | Style de l'univers (MG-7), facultatif. Voir « Style » ci-dessous. |
+| `scene_ref` | Scène d'origine (`codex:<type>/<id>`), facultative, gardée dans les métadonnées. |
+| `lang` | Langue de la description (`fr` par défaut). La musique est instrumentale. |
+| `bpm` | Tempo souhaité (40 à 220), facultatif. |
+| `versions` | 2 ou 3 versions (MG-6, 3 par défaut). |
+| `seed` | Graine de base ; les versions prennent `seed`, `seed + 7919`, `seed + 2 × 7919`. Une autre graine donne d'autres versions : c'est « une autre version » du créateur. |
+
+`provider` : `default` → `local-music` (le seul vrai fournisseur ; aucun repli distant ni payant), ou `fake-music`
+(fixture : un accord WAV de 2 s, pour les tests des autres services). Réponse : 202 et un job, comme les images et les
+sons. Même demande : même job (empreinte) ; le job échoué se resoumet.
+
+Le modèle reçoit `<description>, <style>, instrumental, loopable background music`. Pas de paroles : les chansons sont
+le lot 5 (MG-12 à MG-14).
+
+### Style (MG-7) : hypothèse documentée
+
+La partie « son » de la fiche de direction artistique n'existe pas encore (CDC Direction artistique par univers, P13 ;
+`ArtDirection` du codex n'a que `effects`). rpg-media ne lit pas l'univers : **l'appelant compose `style`**. Quand la
+partie « son » existera, elle fournira ce texte ; d'ici là, la préparation (lot 3, rpg-gm-agents) le tire du ton et du
+genre de l'univers et de l'ambiance de la scène.
+
+## Résultat : un asset `music` par version (§9)
+
+Toutes les versions sont publiées ensemble, à la fin du job (`asset_ids` dans l'ordre des versions) : assets de
+préparation, sans campagne, lisibles seulement par les services `media:prepare` (le codex les fera écouter).
+
+| Donnée du CDC | Où |
+|---|---|
+| univers | `universe_ref` |
+| scène d'origine | `generation_parameters.scene_ref` |
+| description | `prompt` ; titre FR/EN `<description> — version <n>` |
+| style | `generation_parameters.style` |
+| durée | `generation_parameters.duration_seconds` (lue dans le WAV) |
+| version | `generation_parameters.version` / `version_count`, `seed` (graine qui a donné la boucle) |
+| statut | `generation_parameters.review = "to_review"` (« à écouter », MG-10) ; gardé ou rejeté se décide dans le Studio du codex (lot 2), qui tient la bibliothèque de l'univers |
+| modèle | `provider` = `local-music`, `model` = `ace-step-1.5-turbo` |
+| licence | `provenance.license` = `MIT`, `provenance.source` = `ACE-Step 1.5 (généré sur le PC de calcul local)` |
+
+`generation_parameters.loop` garde les mesures de la jointure : `duration_s`, `start_s` (silence coupé au début),
+`cut_s` (point de coupe dans le morceau), `jump_db`, `similarity`. Coût 0 EUR, aucune réservation de budget.
+
+## Boucle sans coupure (MG-8)
+
+Le morceau brut finit par un fondu ou un silence : il n'est **jamais** bouclé tel quel. Le serveur GPU
+(`gpu_worker/loop.py`, mesures du banc) :
+
+1. demande **3 min** au modèle ;
+2. coupe les silences de bord (trames de 50 ms sous −50 dBFS) ;
+3. cherche, **au-delà de 2 min**, par pas de 0,5 s, le point de coupe dont la fin ressemble le plus au début : écart de
+   niveau sur 0,5 s ≤ 6 dB et timbre (spectre en 32 bandes logarithmiques sur 2 s) ≥ 0,8, ni silence ni fondu autour
+   de la coupe ;
+4. fond en **2 s** (puissance constante) la musique qui suit la coupe dans le début : le premier échantillon de la boucle
+   suit le dernier dans le morceau d'origine, la jointure n'a pas de saut ;
+5. **vérifie** la boucle rejouée de la fin vers le début (silences de bord ≤ 1 s, écart ≤ 6 dB, timbre ≥ 0,8, saut
+   d'échantillon pas plus grand qu'un pas ordinaire du morceau) et la rend en **WAV PCM 16 bits** (le MP3 ajouterait le
+   silence de l'encodeur à chaque tour).
+
+Si aucun point ne passe, le serveur régénère une fois avec une autre graine ; sinon la version manque. Un job garde les
+versions réussies s'il en reste au moins 2 ; sinon il échoue en `loop_not_found` et la bibliothèque libre reste la
+source.
+
+## Dernière priorité, jamais pendant une partie (MG-3, ID-11)
+
+- Un job musique a la priorité **−1** : le worker de rpg-media, seul sur la carte, prend d'abord les jobs anticipés, puis
+  les ordinaires (voix, images, sons), puis la musique. Un job voix ou image soumis après un job musique passe devant lui.
+  Une génération de musique en cours n'est pas interrompue par un job voix arrivé ensuite (un morceau : environ 1 min).
+- Avant chaque version, rpg-media vérifie qu'**aucune partie n'est en cours** : il lit les séances `running` du hub dans
+  `GET /healthz` (en-tête `X-Sante-Token`, page santé) avec leur dernière présence (`last_seen`). Une séance compte si
+  quelqu'un y a été vu depuis moins de `MEDIA_MUSIC_GAME_IDLE_MINUTES` (60) : une séance de démo jamais close ne bloque
+  pas la musique pour toujours. Partie en cours : le job **repart en file** sans rien publier (les versions déjà faites
+  sont perdues), et la musique n'est plus reprise pendant une minute ; les autres jobs passent normalement.
+- Hub injoignable, réponse illisible, `MEDIA_GAME_ACTIVITY_URL` ou `RPG_SANTE_TOKEN` absents, ou hub d'avant `last_seen` :
+  la partie est réputée en cours, la musique attend (rien d'autre n'est retardé). Le hub est relu au plus toutes les 30 s.
+- `fake-music` n'occupe pas la carte : il ignore ce contrôle (piles de test des autres services, sans hub).
+
+## Robustesse (§7)
+
+| Situation | Effet |
+|---|---|
+| `MEDIA_LOCAL_GPU_URL` absent (pas de PC de calcul) | `provider_unavailable` (503) à la soumission ; la bibliothèque libre reste la source |
+| PC éteint au moment de générer | `GET /health` (5 s) échoue : job `failed/provider_unavailable` sans attendre ; resoumettre plus tard |
+| Serveur d'avant ce lot (sans `/music`) | `provider_unavailable` |
+| Pas de boucle sans coupure | `loop_not_found` (voir plus haut) |
+| Réponse du PC mal formée | `provider_invalid_response` |
+| Partie en cours | le job attend en file (report), jamais d'échec |
+
+Jamais de blocage : chaque appel est borné (`MEDIA_LOCAL_GPU_MUSIC_TIMEOUT`, 1 800 s), une erreur est un code de job.
+
+## Serveur GPU : `POST /music` et processus à part
+
+| Route | Corps | Réponse |
+|---|---|---|
+| `POST /music` | `{"prompt" (2 000 car. au plus), "seed", "bpm" (40-220, facultatif)}` | `audio/wav` (boucle) ; en-têtes `X-Music-Seed`, `X-Loop-Seconds`, `X-Loop-Start`, `X-Loop-Cut`, `X-Loop-Jump-Db`, `X-Loop-Similarity` ; 409 `loop_not_found` ; 422 demande invalide ; 500 `generation_failed` sans le prompt |
+
+`GET /health` annonce `models.music` (`ACE-Step/Ace-Step1.5`). La voix et la musique ne tiennent pas ensemble sur la
+carte : `/music` passe dans la **même file** que `/speech` et `/image`, **décharge** leur modèle (et M-LSD), puis lance
+`python -m gpu_worker.music` dans un **processus à part** (environnement `/opt/music`, Python 3.12, ACE-Step 1.5 au commit
+figé du banc), limité à la VRAM libre. Le processus télécharge au premier morceau les poids à la révision figée du banc
+(`/cache/musique/ace15`, ~10 Go, volume `hf-cache`), génère, prépare la boucle et **se termine** : la VRAM revient au
+niveau du bureau. Le modèle de voix se recharge à la voix suivante (quelques secondes).
+
+| Variable du serveur | Défaut | Rôle |
+|---|---|---|
+| `GPU_MUSIC_PYTHON` | `/opt/music/bin/python` | Python du processus de la musique |
+| `GPU_MUSIC_TIMEOUT` | `1800` | Délai du processus, en secondes |
+| `GPU_MUSIC_CHECKPOINTS` | `/cache/musique/ace15` | Poids d'ACE-Step 1.5 |
+
+## Configuration de rpg-media
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `MEDIA_LOCAL_GPU_URL` | absent | Serveur GPU ; absent : pas de `local-music` |
+| `MEDIA_LOCAL_GPU_MUSIC_TIMEOUT` | `1800` | Délai d'un appel `/music`, en secondes |
+| `MEDIA_GAME_ACTIVITY_URL` | absent | `GET /healthz` du hub sur le réseau interne (`http://rpg-hub:8000/healthz`) |
+| `RPG_SANTE_TOKEN` | absent | Jeton de la page santé, déjà présent dans chaque service |
+| `MEDIA_MUSIC_GAME_IDLE_MINUTES` | `60` | Dernière présence au-delà de laquelle une séance `running` ne compte plus |
+
+La page santé compte les jobs `music` (en file, en cours, échecs de la dernière heure) avec les autres types.
+
+## Hors de ce lot
+
+Bibliothèque de l'univers, écoute, garder/rejeter dans le Studio (lot 2, rpg-codex) ; demande par la préparation
+(lot 3, rpg-gm-agents) ; recette et passage de démo (lot 4) ; chansons (lot 5).

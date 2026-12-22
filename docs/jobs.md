@@ -16,7 +16,8 @@ reste comptée.
 **Priorité** (CDC « Accès rapide aux tables », lot 5, ART-15) : `priority` vaut `normal` (défaut) ou `anticipated`
 (préparation de ce qui arrive bientôt en partie), réservé à l'autorité de préparation (service `media:prepare`,
 voir [préparation](preparation.md)) : tout autre demandeur reçoit `forbidden`, un joueur ne double jamais la file. Le worker, seul sur la carte graphique, prend d'abord les jobs
-anticipés, puis les autres, chacun dans l'ordre d'arrivée. La priorité reste hors de l'empreinte : la demande réelle
+anticipés, puis les autres, puis la musique générée (priorité −1, [musique](music.md) : jamais pendant une partie,
+le job attend alors en file), chacun dans l'ordre d'arrivée. La priorité reste hors de l'empreinte : la demande réelle
 qui suit une demande anticipée retrouve le même job, et une demande anticipée fait passer devant un job ordinaire
 identique encore en file (jamais l'inverse). La voix en direct de la table (`/api/v1/speech/live`) ne passe pas par
 cette file : elle n'attend jamais un job, anticipé ou non. Le service n'a pas de transcription vocale ; quand elle

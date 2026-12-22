@@ -74,6 +74,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
+| `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 2 à 3 min ; processus à part, voir [musique générée](music.md) |
 
 Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
 « MJ seul »). rpg-media traduit tout échec en `provider_unavailable`.
@@ -130,6 +131,7 @@ l'image.
   tuiles) et contrat de bout en bout avec les fournisseurs de rpg-media.
 - `tests/test_wall_detection.py` : tri des segments sur une carte de test (grille et fantômes écartés, portes trouvées),
   route déléguée au codex (droits, rien d'enregistré, PC absent, éteint ou occupé).
+- `tests/test_music.py`, `tests/test_music_loop.py` : musique générée ([music.md](music.md)).
 - `tests/test_portrait_token.py` : un portrait confirmé produit un jeton détouré (PNG transparent de même taille, asset de
   préparation de l'univers), PC absent ou périmé, réponse invalide, droits.
 

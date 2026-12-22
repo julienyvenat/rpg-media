@@ -41,7 +41,8 @@ une liste `{file, tags, title, source, license, attribution, url}` ; `file` est 
 (aucun sous-dossier, aucun lien). Un catalogue invalide empêche le démarrage. Freesound reçoit la clé dans l'en-tête
 `Authorization`, jamais dans l'URL ; l'aperçu n'est téléchargé qu'en HTTPS depuis `cdn.freesound.org` ou `freesound.org`.
 
-**Jamais de génération** : la musique générée est hors périmètre v1. Sans résultat, le job échoue en `sound_not_found`
+**Jamais de génération** ici : la musique générée sur mesure passe par `POST /api/v1/music` (voir
+[musique générée](music.md)), quand les banques n'ont rien qui colle. Sans résultat, le job échoue en `sound_not_found`
 (une banque indisponible remonte plutôt son propre code) ; la scène reste jouable sans ambiance.
 
 Licences : usage privé entre amis pour l'instant (CDC) ; la licence de chaque son est conservée pour le jour où l'usage
