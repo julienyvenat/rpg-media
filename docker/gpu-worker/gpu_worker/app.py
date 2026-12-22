@@ -56,11 +56,20 @@ class ImageBody(BaseModel):
 
 
 class MusicBody(BaseModel):
-    """Morceau instrumental en boucle (CDC Musique générée en local, lot 1) ; durée fixée par le serveur (MG-8)."""
+    """Morceau instrumental en boucle (CDC Musique générée en local, lot 1) ; durée fixée par le serveur (MG-8).
+    Avec `lyrics` et `vocal_language` : chanson chantée, sans boucle (lot 5, paroles déjà validées par rpg-media)."""
     model_config = ConfigDict(extra="forbid")
     prompt: str = Field(min_length=1, max_length=2000)
     seed: int = Field(default=0, ge=0, le=2**31 - 1)
     bpm: int | None = Field(default=None, ge=40, le=220)
+    lyrics: str | None = Field(default=None, min_length=1, max_length=4000)
+    vocal_language: Literal["fr", "en"] | None = None
+
+    @model_validator(mode="after")
+    def song_has_its_language(self):
+        if (self.lyrics is None) != (self.vocal_language is None):
+            raise ValueError("lyrics and vocal_language go together")
+        return self
 
 
 class LoopNotFound(Exception):
@@ -156,6 +165,12 @@ def create_app(backend) -> FastAPI:
     async def music(body: MusicBody):
         # Même file que la voix et l'image : le moteur décharge leur modèle, puis la musique tourne dans un autre
         # processus, qui rend la carte en se terminant.
+        if body.lyrics is not None:
+            audio, measures = await exclusive(backend.music, body.prompt, body.bpm, body.seed, body.lyrics,
+                                              body.vocal_language)
+            return Response(audio, media_type="audio/wav", headers={
+                "X-Music-Seed": str(measures["seed"]), "X-Song-Seconds": f"{measures['duration_s']:.3f}",
+                "X-Song-Start": f"{measures['start_s']:.3f}"})
         audio, measures = await exclusive(backend.music, body.prompt, body.bpm, body.seed)
         headers = {"X-Music-Seed": str(measures["seed"])}
         headers.update({"X-Loop-" + name: f"{measures[key]:.3f}" for name, key in (

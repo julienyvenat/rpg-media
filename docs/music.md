@@ -1,4 +1,4 @@
-# Musique générée en local (lot 1)
+# Musique générée en local (lots 1 et 5)
 
 CDC « Musique générée en local » v1.1, lot 1 (MG-3, MG-6, MG-7, MG-8, §7, §9). Quand les banques de sons n'ont rien
 qui colle, la préparation du scénario fait générer un morceau **instrumental** sur mesure par le PC de calcul local
@@ -38,8 +38,8 @@ voir [préparation](preparation.md)) : tout autre demandeur reçoit `forbidden`,
 (fixture : un accord WAV de 2 s, pour les tests des autres services). Réponse : 202 et un job, comme les images et les
 sons. Même demande : même job (empreinte) ; le job échoué se resoumet.
 
-Le modèle reçoit `<description>, <style>, instrumental, loopable background music`. Pas de paroles : les chansons sont
-le lot 5 (MG-12 à MG-14).
+Le modèle reçoit `<description>, <style>, instrumental, loopable background music`. Avec `song`, c'est une chanson
+(voir « Chansons du monde du jeu » plus bas).
 
 ### Style (MG-7) : hypothèse documentée
 
@@ -167,7 +167,39 @@ niveau du bureau. Le modèle de voix se recharge à la voix suivante (quelques s
 
 La page santé compte les jobs `music` (en file, en cours, échecs de la dernière heure) avec les autres types.
 
+## Chansons du monde du jeu (lot 5 : MG-12 à MG-14, §7)
+
+En option, une demande porte une chanson : chant de taverne, hymne d'une faction, complainte. Par défaut, la musique
+reste instrumentale.
+
+```json
+{"music": {"description": "chant de taverne du Sanglier d'or", "style": "folk, luth", "versions": 2,
+           "song": {"lyrics": "[Verse 1]\nAu Sanglier d'or…", "lang": "fr",
+                    "approval": {"by": "user/…", "at": "2026-12-22T21:00:00Z", "lyrics_sha256": "…"}}},
+ "provider": "default", "universe_ref": "codex:universe/brumes"}
+```
+
+- **Jamais sans paroles validées (MG-13)** : `approval` est obligatoire ; `by` est un humain du Studio (`user/…`), et
+  `lyrics_sha256` l'empreinte SHA-256 (UTF-8) des paroles validées, mot pour mot. Paroles modifiées après la validation,
+  validation absente ou mal formée : 422 `lyrics_not_approved`, rien n'entre dans la file. Les fournisseurs
+  (`local-music`, `fake-music`) refont la vérification avant d'appeler le PC de calcul : une demande construite sans
+  validation n'est jamais chantée.
+- rpg-media ne lit ni le lore ni les lignes des joueurs : le **codex** ne soumet une chanson qu'une fois ses paroles
+  écrites par la préparation (rpg-gm-agents, depuis le lore), passées au filtre des lignes et validées par le créateur
+  dans le Studio (MG-14 ; voir `rpg-codex/docs/music.md`).
+- `lang` (`fr` ou `en`, §7) est la langue du chant ; le modèle reçoit `<description>, <style>, song with clear French
+  vocals` (ou `English`), les paroles et `vocal_language`, comme au banc (26 % d'erreurs de mots en français, surtout sur
+  les noms propres : la préparation peut les écrire comme ils se prononcent).
+- **Pas de boucle** : une coupe tomberait au milieu d'un vers. Le serveur demande 2 min, retire les silences de bord et
+  fond la fin au-delà de 2 min 40 (plafond des assets). Moins de 30 s de son, ou un calcul non fini : une autre graine,
+  puis `loop_not_found` (même code que les boucles : pas de version utilisable). Le pupitre la rejoue en entier.
+- Chaque version garde `generation_parameters.song` (`lyrics`, `lang`, `approval`) ; `loop` est vide. Le reste suit les
+  morceaux (« à écouter », dernière priorité, jamais pendant une partie).
+
+Serveur GPU : `POST /music` accepte `lyrics` (4 000 caractères au plus) avec `vocal_language` (`fr`, `en`), toujours
+ensemble ; une chanson rend `X-Music-Seed`, `X-Song-Seconds` et `X-Song-Start` au lieu des en-têtes `X-Loop-*`.
+
 ## Hors de ce lot
 
 Bibliothèque de l'univers, écoute, garder/rejeter dans le Studio (lot 2, rpg-codex) ; demande par la préparation
-(lot 3, rpg-gm-agents) ; recette et passage de démo (lot 4) ; chansons (lot 5).
+(lot 3, rpg-gm-agents) ; recette et passage de démo (lot 4).

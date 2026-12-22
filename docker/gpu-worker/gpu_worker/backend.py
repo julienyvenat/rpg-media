@@ -172,12 +172,15 @@ class GpuBackend:
         result.convert("RGBA").save(output, format="PNG")
         return output.getvalue()
 
-    def music(self, prompt, bpm, seed, *, command=None):
+    def music(self, prompt, bpm, seed, lyrics=None, vocal_language=None, *, command=None):
         """Boucle WAV sans coupure et ses mesures, après déchargement de la voix ou de l'image ; le processus de la
-        musique se termine avec le morceau. `command` remplace la commande du processus en test."""
+        musique se termine avec le morceau. Avec des paroles : une chanson, sans boucle (lot 5). `command` remplace la
+        commande du processus en test."""
         self.unload()
         with tempfile.TemporaryDirectory() as out:
             job = {"prompt": prompt, "bpm": bpm, "seeds": [seed, (seed + SEED_RETRY) % 2**31], "out": out}
+            if lyrics is not None:
+                job |= {"lyrics": lyrics, "vocal_language": vocal_language}
             process = subprocess.run(command or [MUSIC_PYTHON, "-m", "gpu_worker.music"], input=json.dumps(job),
                                      capture_output=True, text=True, timeout=MUSIC_TIMEOUT,
                                      cwd=Path(__file__).resolve().parents[1])

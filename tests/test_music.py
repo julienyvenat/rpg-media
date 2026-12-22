@@ -242,7 +242,7 @@ def test_only_the_preparation_generates_music(setup):
     with pytest.raises(ValueError):
         Generation(music={"description": "x"}, speech={"text": "x"}, provider="default")
     with pytest.raises(ValueError):
-        music(music={"lyrics": "la la"})  # chansons : lot 5
+        music(music={"lyrics": "la la"})  # les paroles passent par `song`, validées (lot 5)
 
 
 def test_gpu_worker_absent_or_off_fails_cleanly(setup, tmp_path):

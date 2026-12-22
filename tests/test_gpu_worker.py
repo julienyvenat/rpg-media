@@ -63,7 +63,10 @@ class FakeBackend:
         self.work("cutout", picture)
         return cutout_png(picture)
 
-    def music(self, prompt, bpm, seed):
+    def music(self, prompt, bpm, seed, lyrics=None, vocal_language=None):
+        if lyrics is not None:
+            self.work("music", prompt, bpm, seed, lyrics, vocal_language)
+            return wav(), {"seed": seed, "song": True, "duration_s": 118.0, "start_s": 0.25}
         self.work("music", prompt, bpm, seed)
         if prompt.startswith("no loop"):
             raise LoopNotFound()

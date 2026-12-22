@@ -1086,6 +1086,8 @@ class JobQueue:
                         "preparation":True,"review":"to_review","version":index+1,"version_count":request.versions,
                         "seed":result.seed,"scene_ref":request.scene_ref,"style":request.style,
                         "duration_seconds":duration,"loop":result.loop}
+            if request.song:  # paroles validées et leur langue, gardées avec chaque version (§9, MG-13)
+                parameters["song"]=request.song.model_dump(mode="json")
             provenance={**payload["provenance"],"source":provider.source,"license":provider.license}
             entry=(result.content,dict(type="music",mime=result.mime,request_fingerprint=job.request_fingerprint,
                 owner_sub=job.owner_sub,campaign_ref=job.campaign_ref,universe_ref=payload["universe_ref"],
