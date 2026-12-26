@@ -69,7 +69,8 @@ class Transcription:
     async def transcribe(self, body: TranscriptionRequest, principal):
         """Tout l'appel, hub compris, tient dans le délai (4 s) : au-delà, « saturé » et l'appelant bascule (SV-11)."""
         timeout = getattr(self.transcriber, "timeout", 4.0)
-        deadline, charged = time.monotonic() + timeout, []
+        deadline = time.monotonic() + timeout
+        charged: list[tuple[deque, float]] = []
         try:
             return await asyncio.wait_for(self.answer(body, principal, deadline, charged), timeout)
         except asyncio.TimeoutError:
