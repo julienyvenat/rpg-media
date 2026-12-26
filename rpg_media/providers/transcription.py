@@ -35,11 +35,14 @@ class LocalTranscriber(LocalGpu):
         if not 0 <= margin < timeout <= 30:
             raise ProviderError("provider_not_configured")
         super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=64 * 1024)
-        self.budget = min(10.0, timeout - margin)
+        self.margin, self.budget = margin, min(10.0, timeout - margin)
 
-    async def transcribe(self, audio: bytes, lang: str, vocabulary: list[str]) -> TranscriptionResult:
-        body = {"audio": base64.b64encode(audio).decode(), "lang": lang, "vocabulary": vocabulary,
-                "budget_s": self.budget}
+    async def transcribe(self, audio: bytes, lang: str, vocabulary: list[str], *,
+                         remaining: float | None = None) -> TranscriptionResult:
+        budget = self.budget if remaining is None else min(self.budget, remaining - self.margin)
+        if budget <= 0:
+            raise ProviderError("transcription_saturated")
+        body = {"audio": base64.b64encode(audio).decode(), "lang": lang, "vocabulary": vocabulary, "budget_s": budget}
         try:
             async with self.client(self.timeout) as client:
                 # Le délai couvre l'échange entier (connexion, attente de la carte, réponse), pas chaque lecture.
@@ -80,7 +83,8 @@ class FakeTranscriber:
     """Texte stable, pour les tests des autres services et la démo de recette sans PC ; reprend le premier nom connu."""
     name = "fake-transcription"
 
-    async def transcribe(self, audio: bytes, lang: str, vocabulary: list[str]) -> TranscriptionResult:
+    async def transcribe(self, audio: bytes, lang: str, vocabulary: list[str], *,
+                         remaining: float | None = None) -> TranscriptionResult:
         if lang == "fr":
             text = f"Je m'approche et je parle à {vocabulary[0]}." if vocabulary else "Je m'approche et je parle."
         else:

@@ -335,9 +335,9 @@ def test_browser_recording_formats_are_accepted(media, signature):
     sent = []
 
     class Spy(FakeTranscriber):
-        async def transcribe(self, audio, lang, vocabulary):
+        async def transcribe(self, audio, lang, vocabulary, **options):
             sent.append(audio[:12])
-            return await super().transcribe(audio, lang, vocabulary)
+            return await super().transcribe(audio, lang, vocabulary, **options)
 
     with build(Spy()) as client:
         response = client.post("/api/v1/transcriptions", json=request_body(audio=signature + b"\x00" * 64), headers=table(key))
@@ -490,3 +490,36 @@ def test_saturated_sentences_do_not_use_the_quota(media):
         for _ in range(3):
             response = client.post("/api/v1/transcriptions", json=request_body(), headers=table(key))
             assert response.json()["error"]["details"][0]["code"] == "transcription_saturated"
+
+
+def test_card_gets_only_the_time_left_after_the_hub_and_quota_is_refunded():
+    """Hub lent : le PC reçoit le temps restant ; coupé par le délai global, la phrase ne compte pas dans le quota."""
+    from rpg_media.core.transcription import Transcription, TranscriptionRequest
+    budgets = []
+
+    class Queue:
+        delay = 0.2
+
+        async def authorize(self, principal, campaign, submitting=False):
+            return "gm"
+
+        async def membership(self, principal, campaign):
+            await asyncio.sleep(self.delay)
+            return "player"
+
+    def worker(request):
+        budgets.append(json.loads(request.content)["budget_s"])
+        return httpx.Response(200, json={"text": "ok", "model": "fake-whisper"})
+
+    queue = Queue()
+    service = Transcription(queue, LocalTranscriber(url="http://gpu:8090", timeout=1.0, margin=0.2,
+                                                    transport=httpx.MockTransport(worker)), per_minute=1)
+    body, table_sub = TranscriptionRequest(**request_body()), {"sub": "service/table"}
+    assert asyncio.run(service.transcribe(body, table_sub)).text == "ok"
+    assert 0.5 < budgets[0] <= 0.6  # 1 s - 0,2 s de hub - 0,2 s de marge
+    service.recent.clear()
+    queue.delay = 0.9  # plus assez de temps : refus sans appeler le PC, rien n'est décompté
+    for _ in range(2):
+        with pytest.raises(ProviderError, match="transcription_saturated"):
+            asyncio.run(service.transcribe(body, table_sub))
+    assert len(budgets) == 1 and not any(service.recent.values())

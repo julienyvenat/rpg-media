@@ -68,12 +68,23 @@ class Transcription:
 
     async def transcribe(self, body: TranscriptionRequest, principal):
         """Tout l'appel, hub compris, tient dans le délai (4 s) : au-delà, « saturé » et l'appelant bascule (SV-11)."""
+        timeout = getattr(self.transcriber, "timeout", 4.0)
+        deadline, charged = time.monotonic() + timeout, []
         try:
-            return await asyncio.wait_for(self.answer(body, principal), getattr(self.transcriber, "timeout", 4.0))
+            return await asyncio.wait_for(self.answer(body, principal, deadline, charged), timeout)
         except asyncio.TimeoutError:
+            self.refund(charged)
             raise ProviderError("transcription_saturated") from None
 
-    async def answer(self, body: TranscriptionRequest, principal):
+    @staticmethod
+    def refund(charged):
+        """Une phrase refusée « saturé » n'a rien coûté au joueur : elle sort de son quota."""
+        for recent, stamp in charged:
+            if stamp in recent:
+                recent.remove(stamp)
+        charged.clear()
+
+    async def answer(self, body: TranscriptionRequest, principal, deadline, charged):
         # La table seule appelle (identité de service, MJ de la campagne) ; un joueur passe toujours par elle.
         await self.queue.authorize(principal, body.campaign_ref, submitting=True)
         if principal.get("sub") != "service/table":
@@ -92,10 +103,11 @@ class Transcription:
         if self.transcriber is None:
             raise ProviderError("transcription_unavailable")
         recent = self.spend(body)
-        stamp = recent[-1]
+        charged.append((recent, recent[-1]))
         try:
-            return await self.transcriber.transcribe(audio, body.lang, vocabulary)
+            # Le PC ne reçoit que le temps qui reste après le hub : il ne calcule pas une phrase déjà abandonnée.
+            return await self.transcriber.transcribe(audio, body.lang, vocabulary, remaining=deadline - time.monotonic())
         except ProviderError as error:
-            if error.code == "transcription_saturated" and stamp in recent:  # rien de transcrit : ne compte pas
-                recent.remove(stamp)
+            if error.code == "transcription_saturated":
+                self.refund(charged)
             raise
