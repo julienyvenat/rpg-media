@@ -77,12 +77,20 @@ base64 dans son format d'origine, langue du joueur, mêmes noms connus en invite
   plafonds** par séance et par mois (FIP-15) avant tout envoi. La clé est déchiffrée au moment de l'appel et jamais
   gardée.
 - **Coût tracé** : `usage.cost` renvoyé par OpenRouter remplace l'estimation dans le hub (suivi des coûts du joueur,
-  alerte à 80 %, FIP-16) ; s'il manque ou si l'appel échoue après l'envoi, l'estimation reste comptée. Le journal de
+  alerte à 80 %, FIP-16). Refus sûr sans facture (4xx sauf 408 et 429 : clé refusée, crédit épuisé, requête invalide) ou
+  rien d'envoyé (clé indéchiffrable, délai avant l'envoi) : réservation remise à zéro. Sinon (délai, 5xx, réponse
+  invalide, coût absent), l'estimation reste comptée : l'appel a peut-être été facturé. Le journal de
   rpg-media porte l'événement `transcription_external` (campagne, fournisseur, modèle, coût), jamais l'audio ni le texte.
 - **Un seul envoi**, sans relance (il peut être facturé), coupé à `MEDIA_TRANSCRIPTION_EXTERNAL_TIMEOUT` (10 s) : avec
   l'accord, la réponse peut donc arriver jusqu'à ~4 s + 15 s (délai du PC, puis hub et OpenRouter). La table attend en
   conséquence ou bascule plus tôt d'elle-même.
-- **Quota** : la phrase envoyée compte comme une autre ; refusée avant l'envoi (pas de clé, plafond), elle ne compte pas.
+- **Quota** : la phrase envoyée compte comme une autre ; refusée sans facture (pas de clé, plafond, refus sûr
+  d'OpenRouter), elle ne compte pas.
+- **30 s au plus vers l'extérieur** : le PC mesure la durée au décodage, rpg-media ne décode pas. Avant l'envoi, la durée
+  est lue dans l'en-tête d'un WAV ; un format compressé est borné à 480 Kio (30 s au débit par défaut de MediaRecorder,
+  128 kbit/s). Au-delà : 422 `audio_too_long`, rien ne part.
+- **Effet de bord connu** : les plafonds sont partagés avec le MJ IA. Un joueur qui prête aussi sa clé au MJ IA peut
+  l'épuiser en transcriptions ; la relève est alors annoncée à la table, sans montant.
 - Le PC reste toujours essayé d'abord : l'accord ne sert que si la carte ne répond pas.
 - **Garde côté serveur** : seul `external_consent` ouvre le secours, et seulement après les contrôles de droits et
   d'audio. La table ne le met qu'après l'accord explicite du joueur pour la séance ; un écran contourné ne suffit pas à

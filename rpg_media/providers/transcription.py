@@ -127,14 +127,21 @@ class OpenRouterTranscriber:
                                 raise ValueError
                         return response.status_code, bytes(raw)
                 status, raw = await asyncio.wait_for(send(), self.timeout)
+            if 400 <= status < 500 and status not in (408, 429):
+                # Clé refusée, crédit épuisé, requête invalide : refusé avant tout calcul, rien n'est facturé.
+                error = ProviderError("external_unavailable")
+                error.billed = False
+                raise error
             if status != 200:
                 raise ValueError
             data = json.loads(raw, parse_float=Decimal)
             text = data["text"]
             if not isinstance(text, str) or len(text) > MAX_TEXT:
                 raise ValueError
+        except ProviderError:
+            raise
         except Exception:
-            # Clé refusée, crédit épuisé, limite d'OpenRouter, délai, réponse invalide : rien d'autre ne sort.
+            # Limite d'OpenRouter, délai, erreur du fournisseur, réponse invalide : peut-être facturé, rien d'autre ne sort.
             raise ProviderError("external_unavailable") from None
         return TranscriptionResult(text.strip(), self.name, self.model, external=True, cost_usd=_cost(data))
 

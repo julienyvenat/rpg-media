@@ -144,16 +144,72 @@ def test_no_key_or_cap_reached_falls_back_to_the_browser(fallback, refuse):
     assert openrouter.requests == [] and len(hub.reserved) == 2
 
 
-@pytest.mark.parametrize("status,body", [(402, {"error": {"message": "Insufficient credits"}}), (401, {}), (502, {}),
-                                         (200, {"usage": {"cost": 0.1}}), (200, {"text": 3})])
-def test_provider_failure_keeps_the_reservation_and_falls_back(fallback, status, body):
-    """Échec d'OpenRouter après l'envoi : rien n'est rapproché (la réservation compte à son estimation), 503."""
+@pytest.mark.parametrize("status,body,billed", [(402, {"error": {"message": "Insufficient credits"}}, False),
+                                                (401, {}, False), (400, {}, False), (429, {}, True), (502, {}, True),
+                                                (200, {"usage": {"cost": 0.1}}, True), (200, {"text": 3}, True)])
+def test_provider_failure_falls_back_and_frees_what_was_not_billed(fallback, status, body, billed):
+    """Échec d'OpenRouter après l'envoi : 503. Refus sûr sans facture (clé refusée, crédit épuisé, requête invalide) :
+    réservation remise à zéro et quota rendu ; sinon (limite, 5xx, réponse invalide) l'estimation reste comptée."""
     start, key = fallback
-    client, hub, openrouter = start(status=status, body=body)
+    client, hub, openrouter = start(status=status, body=body, transcription_per_minute=1)
     with client:
         response = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
+        again = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
     assert response.status_code == 503 and code(response) == "external_unavailable"
-    assert len(openrouter.requests) == 1 and hub.settled == []
+    if billed:
+        assert hub.settled == [] and again.status_code == 429
+    else:
+        assert hub.settled == [("provider-use/1", Decimal("0"))] * 2 and code(again) == "external_unavailable"
+
+
+def test_a_reservation_that_never_left_is_freed(fallback):
+    start, key = fallback
+    client, hub, openrouter = start()
+    client.app.state.transcription.queue.cipher = Fernet(Fernet.generate_key())  # clé maître différente : indéchiffrable
+    with client:
+        response = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
+    assert response.status_code == 503 and openrouter.requests == []
+    assert hub.settled == [("provider-use/1", Decimal("0"))]
+
+
+def test_never_more_than_30_seconds_leave(fallback):
+    """Le PC mesure la durée au décodage ; avant l'extérieur, l'en-tête WAV ou une borne de taille la garantit."""
+    import io
+    import wave
+    start, key = fallback
+    output = io.BytesIO()
+    with wave.open(output, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\x00\x00" * 8000 * 31)
+    client, hub, openrouter = start()
+    with client:
+        for audio in (output.getvalue(), b"OggS\x00" + b"\x00" * (481 * 1024)):
+            response = client.post("/api/v1/transcriptions", json=request_body(audio=audio, external_consent=True),
+                                   headers=table(key))
+            assert response.status_code == 422 and code(response) == "audio_too_long"
+    assert openrouter.requests == [] and hub.reserved == []
+
+
+def test_consent_never_opens_the_fallback_before_the_checks(fallback):
+    """Accord donné, mais appelant, audio ou hub refusés : ni réservation ni requête vers OpenRouter."""
+    from .test_storage import headers
+    start, key = fallback
+    client, hub, openrouter = start()
+
+    async def hub_down(principal, campaign):
+        raise JobError("hub_unavailable")
+
+    with client:
+        for body, auth in ((request_body(external_consent=True),
+                            headers(key, sub="user/alice", role="player", scope="media:generate")),
+                           (request_body(audio=b"\x00" + MARKER, external_consent=True), table(key))):
+            assert client.post("/api/v1/transcriptions", json=body, headers=auth).status_code in (403, 422)
+        client.app.state.transcription.queue.membership = hub_down
+        response = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
+        assert response.status_code == 503 and code(response) == "hub_unavailable"
+    assert openrouter.requests == [] and hub.reserved == []
 
 
 def test_unknown_cost_keeps_the_estimate(fallback):

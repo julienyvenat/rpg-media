@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from decimal import Decimal
 from collections import defaultdict, deque
 import os
 import time
@@ -21,6 +22,8 @@ from .jobs import JobError
 from .observability import LOGGER
 
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
+MAX_SECONDS = 30
+MAX_EXTERNAL_COMPRESSED = 480 * 1024
 
 
 class TranscriptionRequest(BaseModel):
@@ -41,6 +44,23 @@ def recording(audio: bytes) -> bool:
     """Ce que produit MediaRecorder (WebM/Opus, Ogg, MP4/AAC) ou un WAV ; le PC décode, rien n'est converti ici."""
     return ((audio[:4] == b"RIFF" and audio[8:12] == b"WAVE") or audio[:4] in (b"OggS", b"\x1aE\xdf\xa3")
             or audio[4:8] == b"ftyp")
+
+
+def short_enough(audio: bytes) -> bool:
+    """Avant un envoi à l'extérieur, la durée que le PC mesure au décodage : exacte pour un WAV (en-tête), bornée par la
+    taille pour un format compressé (30 s à 128 kbit/s, le débit par défaut de MediaRecorder, tiennent en 480 Kio)."""
+    if audio[:4] != b"RIFF":
+        return len(audio) <= MAX_EXTERNAL_COMPRESSED
+    rate = size = None
+    position = 12
+    while position + 8 <= len(audio) and (rate is None or size is None):
+        chunk, length = audio[position:position + 4], int.from_bytes(audio[position + 4:position + 8], "little")
+        if chunk == b"fmt " and length >= 16:
+            rate = int.from_bytes(audio[position + 16:position + 20], "little")
+        elif chunk == b"data":
+            size = length
+        position += 8 + length + length % 2
+    return bool(rate) and size is not None and size / rate <= MAX_SECONDS
 
 
 # Ce qui ouvre le secours (SV-11) : carte saturée ou PC absent ; jamais un refus (droits, audio, quota, hub).
@@ -97,45 +117,59 @@ class Transcription:
         if not body.external_consent or self.external is None or not checked:
             raise failure
         self.refund(charged)
+        # 30 s au plus, comme sur le PC : jamais plus de la voix du joueur ne part à l'extérieur.
+        if not short_enough(checked["audio"]):
+            raise JobError("audio_too_long")
         return await self.fallback(body, checked["audio"], checked["vocabulary"])
 
     async def fallback(self, body, audio, vocabulary):
         """SV-5 : la phrase part à OpenRouter avec la clé du joueur, réservée d'abord sous ses plafonds dans le hub."""
         recent = self.spend(body)
         charged = [(recent, recent[-1])]
+        state: dict = {}
         try:
-            return await asyncio.wait_for(self.external_call(body, audio, vocabulary),
+            return await asyncio.wait_for(self.external_call(body, audio, vocabulary, state),
                                           getattr(self.external, "timeout", 10.0) + 5)
         except asyncio.TimeoutError:
-            raise ProviderError("external_unavailable") from None
+            failure = ProviderError("external_unavailable")
         except (JobError, ProviderError) as error:
-            if error.code in NOT_SENT and not getattr(error, "sent", False):
-                self.refund(charged)
-            raise
+            failure = error
+        # Rien n'est parti, ou OpenRouter a refusé sans facturer (clé refusée, crédit épuisé, requête invalide) : la phrase
+        # ne compte pas et la réservation est remise à zéro. Sinon (délai, 5xx, réponse invalide), elle peut avoir été
+        # facturée : l'estimation reste comptée sous les plafonds du joueur.
+        if not state.get("sent") or state.get("billed") is False:
+            self.refund(charged)
+            if state.get("reservation"):
+                await self.settle(state["reservation"], Decimal("0"))
+        raise failure
 
-    async def external_call(self, body, audio, vocabulary):
+    async def settle(self, reservation, cost):
+        try:
+            await asyncio.wait_for(self.queue.membership.settle_transcription(reservation, cost), 5)
+        except Exception:
+            pass  # l'estimation reste comptée sous les plafonds du joueur
+
+    async def external_call(self, body, audio, vocabulary, state):
         if not getattr(self.external, "paid", True):  # secours simulé (démo sans clé)
             return await self.external.transcribe(audio, body.lang, vocabulary)
         reserve = getattr(self.queue.membership, "transcription_key", None)
         cipher = getattr(self.queue, "cipher", None)
         if reserve is None or cipher is None:
             raise JobError("external_unavailable")
-        ciphertext, reservation = await reserve(body.player_sub, body.campaign_ref, self.external.model,
-                                                self.external.estimate_usd)
+        ciphertext, state["reservation"] = await reserve(body.player_sub, body.campaign_ref, self.external.model,
+                                                         self.external.estimate_usd)
         try:
             key = cipher.decrypt(ciphertext.encode()).decode()
         except Exception:
             raise JobError("external_unavailable") from None
+        state["sent"] = True
         try:
             result = await self.external.transcribe(audio, body.lang, vocabulary, api_key=key)
         except ProviderError as error:
-            error.sent = True  # peut-être facturé : la réservation garde son estimation, la phrase reste décomptée
+            state["billed"] = getattr(error, "billed", None)
             raise
         if result.cost_usd is not None:
-            try:
-                await self.queue.membership.settle_transcription(reservation, result.cost_usd)
-            except Exception:
-                pass  # l'estimation reste comptée sous les plafonds du joueur
+            await self.settle(state["reservation"], result.cost_usd)
         # Fournisseur et coût tracés ; jamais l'audio, le texte ni le vocabulaire (SV-9).
         LOGGER.info("External transcription", extra={
             "event": "transcription_external", "campaign": body.campaign_ref, "provider": result.provider,
