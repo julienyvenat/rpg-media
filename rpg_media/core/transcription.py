@@ -60,7 +60,7 @@ def short_enough(audio: bytes) -> bool:
         elif chunk == b"data":
             size = length
         position += 8 + length + length % 2
-    return bool(rate) and size is not None and size / rate <= MAX_SECONDS
+    return rate is not None and rate > 0 and size is not None and size / rate <= MAX_SECONDS
 
 
 # Ce qui ouvre le secours (SV-11) : carte saturée ou PC absent ; jamais un refus (droits, audio, quota, hub).

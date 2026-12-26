@@ -130,7 +130,7 @@ class OpenRouterTranscriber:
             if 400 <= status < 500 and status not in (408, 429):
                 # Clé refusée, crédit épuisé, requête invalide : refusé avant tout calcul, rien n'est facturé.
                 error = ProviderError("external_unavailable")
-                error.billed = False
+                setattr(error, "billed", False)
                 raise error
             if status != 200:
                 raise ValueError
