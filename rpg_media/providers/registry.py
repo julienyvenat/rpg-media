@@ -1,9 +1,10 @@
+from decimal import Decimal
 import os
 
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
-from .transcription import FakeTranscriber, LocalTranscriber
+from .transcription import FakeTranscriber, LocalTranscriber, OpenRouterTranscriber
 from .local_gpu import LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
 from .music import FakeMusicProvider
 from .openrouter_speech import OpenRouterSpeechProvider
@@ -104,16 +105,33 @@ def local_wall_detector():
 
 def transcriber_from_env():
     """Saisie vocale (lot 1) : Whisper du PC de calcul local si MEDIA_LOCAL_GPU_URL est donné, ou le faux
-    (`MEDIA_TRANSCRIPTION_PROVIDER=fake`, tests et démo sans PC) ; None sinon (`transcription_unavailable`)."""
+    (`MEDIA_TRANSCRIPTION_PROVIDER=fake`, tests et démo sans PC ; `fake-saturated`, carte toujours occupée, pour le
+    secours du lot 3) ; None sinon (`transcription_unavailable`)."""
     choice = os.environ.get("MEDIA_TRANSCRIPTION_PROVIDER", "local")
-    if choice not in ("local", "fake"):
+    if choice not in ("local", "fake", "fake-saturated"):
         raise ValueError("Invalid transcription provider")
-    if choice == "fake":
-        return FakeTranscriber()
+    if choice != "local":
+        return FakeTranscriber(saturated=choice == "fake-saturated")
     gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
     if not gpu:
         return None
     return LocalTranscriber(url=gpu, timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_TIMEOUT", "4")))
+
+
+def external_transcriber_from_env():
+    """Saisie vocale (lot 3, SV-5) : secours OpenRouter avec la clé du joueur, s'il l'a accepté (`openrouter`, défaut) ;
+    `fake` pour la démo sans clé ; `off` pour s'en passer."""
+    choice = os.environ.get("MEDIA_TRANSCRIPTION_EXTERNAL", "openrouter")
+    if choice not in ("openrouter", "fake", "off"):
+        raise ValueError("Invalid external transcription setting")
+    if choice == "off":
+        return None
+    if choice == "fake":
+        return FakeTranscriber(external=True)
+    return OpenRouterTranscriber(
+        model=os.environ.get("MEDIA_TRANSCRIPTION_EXTERNAL_MODEL", "openai/whisper-large-v3-turbo"),
+        estimate_usd=Decimal(os.environ.get("MEDIA_TRANSCRIPTION_EXTERNAL_ESTIMATE_USD", "0.01")),
+        timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_EXTERNAL_TIMEOUT", "10")))
 
 
 def local_cutout():

@@ -240,8 +240,8 @@ def media(settings, tmp_path):
         elif transcriber is False:  # rien de configuré (pas de PC, pas de faux)
             transcriber = None
         app = create_app(replace(settings, development=True, issuer="urn:rpg:dev:local", jwks_file=path),
-                         providers=ProviderRegistry({}), membership=membership, run_worker=False,
-                         transcriber=transcriber, **kwargs)
+                         providers=ProviderRegistry({}), membership=kwargs.pop("membership", membership),
+                         run_worker=False, transcriber=transcriber, **kwargs)
         return TestClient(app)
 
     return build, key, backend

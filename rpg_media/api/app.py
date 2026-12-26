@@ -24,7 +24,7 @@ from rpg_media.core.transcription import Transcription, TranscriptionRequest
 from rpg_media.core.auth import generate_principal
 from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
-from rpg_media.providers.registry import configured_providers, local_cutout, local_wall_detector, transcriber_from_env
+from rpg_media.providers.registry import configured_providers, external_transcriber_from_env, local_cutout, local_wall_detector, transcriber_from_env
 from .ambiance import register_ambiance
 from .library import register_library
 from .media import asset_view, register_routes
@@ -37,7 +37,7 @@ from rpg_media.core.storage import AssetStore
 
 
 def create_app(settings: Settings | None = None, *, providers=None, membership=None, limits=None, run_worker=True,
-               transcriber=None, transcription_per_minute=None) -> FastAPI:
+               transcriber=None, transcription_per_minute=None, external_transcriber=None) -> FastAPI:
     configure_logging()
     settings = settings or Settings.from_env()
     store = AssetStore(settings)
@@ -125,7 +125,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         if code=='forbidden':
             status=403
         elif code in ('hub_unavailable','provider_unavailable','provider_busy','provider_outdated','provider_failed','personal_models_disabled',
-                    'cutout_unavailable','cutout_outdated','cutout_failed','transcription_saturated','transcription_unavailable'):
+                    'cutout_unavailable','cutout_outdated','cutout_failed','transcription_saturated','transcription_unavailable',
+                    'external_key_missing','external_cap_reached','external_unavailable'):
             status=503
         elif code=='audio_too_large':
             status=413
@@ -198,7 +199,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             "X-Content-Type-Options": "nosniff", "X-Speech-Provider": result.provider})
 
     transcription = app.state.transcription = Transcription(
-        queue, transcriber_from_env() if transcriber is None else transcriber, per_minute=transcription_per_minute)
+        queue, transcriber_from_env() if transcriber is None else transcriber, per_minute=transcription_per_minute,
+        external=external_transcriber_from_env() if external_transcriber is None else external_transcriber)
 
     @app.post("/api/v1/transcriptions")
     async def transcribe(body: TranscriptionRequest, principal: dict = Depends(generate_principal)):
