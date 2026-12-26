@@ -5,3 +5,7 @@ torchaudio==2.7.1
 torchvision==0.22.1
 # sox 1.5.0 n'existe qu'en source et son setup.py importe numpy : la 1.4.1 a une roue.
 sox==1.4.1
+# PyAV 18+ retire l'option metadata_errors dont se sert decode_audio de faster-whisper 1.2.1.
+av<18
+# Vérifiée par le banc Whisper ; une autre version peut perdre les noyaux Pascal (sm_61).
+ctranslate2==4.9.4

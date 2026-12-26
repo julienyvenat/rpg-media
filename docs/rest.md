@@ -170,6 +170,9 @@ test sans réseau, choisir explicitement `provider: "fake-image"`, ou
 `provider: "fake-speech"` avec `speech.format: "wav"`. Le format MP3 est
 refusé par la fixture vocale, sans conversion implicite.
 
+Saisie vocale : `POST /api/v1/transcriptions` (table seulement, phrase d'un joueur membre, synchrone, audio jamais
+conservé, « saturé » en 4 s au plus) : voir [transcription](transcription.md).
+
 Fournisseur local GPU (`local-image`, `local-speech`, `MEDIA_LOCAL_GPU_URL`), champs `voice_design`,
 `reference_asset_id`, `reference_text`, `seed` et repli de `provider: "default"` : voir [local-gpu](local-gpu.md).
 

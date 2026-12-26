@@ -6,7 +6,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/cache/huggingface \
-    U2NET_HOME=/cache/u2net
+    U2NET_HOME=/cache/u2net \
+    CT2_CUDA_ALLOCATOR=cuda_malloc_async
+# CT2_CUDA_ALLOCATOR : même allocateur que le banc de cohabitation du 26/12, où Whisper int8 tenait à côté de SD 1.5.
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip git sox libsox-fmt-all libsndfile1 ffmpeg \

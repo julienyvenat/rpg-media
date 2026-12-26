@@ -63,8 +63,9 @@ improvisées en session relèvent de S-4.
 
 ## Serveur GPU (`docker/gpu-worker`)
 
-FastAPI, une seule génération à la fois (verrou) et un seul modèle en VRAM : passer de la voix à l'image
-décharge le modèle précédent. Les images sont dessinées à mi-taille (512 px, résolution native de SD 1.5)
+FastAPI, une seule génération à la fois (verrou) et un seul modèle de voix ou d'image en VRAM : passer de la voix à
+l'image décharge le modèle précédent. Le verrou sert d'abord la transcription en direct (saisie vocale), puis les autres
+demandes dans leur ordre d'arrivée, sans interrompre le calcul en cours. Les images sont dessinées à mi-taille (512 px, résolution native de SD 1.5)
 puis agrandies. Pas d'authentification : le port ne doit être joignable que depuis le réseau privé.
 
 | Route | Corps | Réponse |
@@ -75,9 +76,10 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
+| `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","budget_s"}` | `{"text","model"}` ; 503 `saturated` si la phrase ne tient plus dans `budget_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
 
-Erreurs : 422 pour une demande invalide, 500 `generation_failed` sans le texte ni le prompt (ils peuvent être
-« MJ seul »). rpg-media traduit tout échec en `provider_unavailable`, sauf le 409 `loop_not_found` de `/music`.
+Erreurs : 422 pour une demande invalide (`invalid_request`, sans recopier l'entrée), 500 `generation_failed` sans le
+texte, le prompt ni l'audio (ils peuvent être « MJ seul » ou privés). rpg-media traduit tout échec en `provider_unavailable`, sauf le 409 `loop_not_found` de `/music`.
 
 Lancement sur le PC Windows (Docker Desktop + WSL2, comme le banc) :
 
@@ -124,6 +126,14 @@ détourage à la fois, quelques secondes. Pas de repli distant ni payant : PC ab
 jeton (`cutout_unavailable`) ; serveur d'avant ce lot (`/health` sans modèle `cutout`), `cutout_outdated`, reconstruire
 l'image.
 
+## Transcription (saisie vocale, lot 1)
+
+Whisper `large-v3-turbo` int8 (faster-whisper 1.2.1, CTranslate2 4.9.4, `CT2_CUDA_ALLOCATOR=cuda_malloc_async` comme
+au banc) reste chargé à côté du modèle d'images ; avec la voix, les deux se remplacent. Il est chargé au démarrage du
+serveur et rechargé après chaque musique. Poids (~1,6 Go) téléchargés au premier démarrage dans le volume `hf-cache`. Serveur d'avant ce lot : 404 sur
+`/transcribe`, `transcription_unavailable` côté rpg-media ; **reconstruire** l'image. Contrat complet :
+[transcription](transcription.md).
+
 ## Tests
 
 - `tests/test_local_gpu.py` : fournisseurs, empreintes, cache, références, repli serveur arrêté (transport simulé).
@@ -132,6 +142,7 @@ l'image.
 - `tests/test_wall_detection.py` : tri des segments sur une carte de test (grille et fantômes écartés, portes trouvées),
   route déléguée au codex (droits, rien d'enregistré, PC absent, éteint ou occupé).
 - `tests/test_music.py`, `tests/test_music_loop.py` : musique générée ([music.md](music.md)).
+- `tests/test_transcription.py` : saisie vocale ([transcription.md](transcription.md)).
 - `tests/test_portrait_token.py` : un portrait confirmé produit un jeton détouré (PNG transparent de même taille, asset de
   préparation de l'univers), PC absent ou périmé, réponse invalide, droits.
 
