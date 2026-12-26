@@ -170,6 +170,28 @@ def test_a_reservation_that_never_left_is_freed(fallback):
     assert hub.settled == [("provider-use/1", Decimal("0"))]
 
 
+def test_a_slow_cost_confirmation_never_loses_a_paid_sentence(fallback):
+    """La phrase est déjà payée quand le hub confirme le coût : une confirmation lente ne la change jamais en 503."""
+    start, key = fallback
+    client, hub, openrouter = start()
+    client.app.state.transcription.external.timeout = 0.2  # délai du secours : 0,2 s d'appel + 5 s pour le hub
+    reserve, settle = hub.transcription_key, hub.settle_transcription
+
+    async def slow_reserve(*args):
+        await asyncio.sleep(0.4)
+        return await reserve(*args)
+
+    async def slow_settle(*args):
+        await asyncio.sleep(30)  # coupé par la confirmation elle-même (5 s), pas par le délai du secours
+        return await settle(*args)
+
+    hub.transcription_key, hub.settle_transcription = slow_reserve, slow_settle
+    with client:
+        response = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == "Je demande à Brann la route." and len(openrouter.requests) == 1
+
+
 def test_never_more_than_30_seconds_leave(fallback):
     """Le PC mesure la durée au décodage ; avant l'extérieur, l'en-tête WAV ou une borne de taille la garantit."""
     import io
