@@ -56,7 +56,11 @@ def short_enough(audio: bytes) -> bool:
     while position + 8 <= len(audio) and (rate is None or size is None):
         chunk, length = audio[position:position + 4], int.from_bytes(audio[position + 4:position + 8], "little")
         if chunk == b"fmt " and length >= 16:
-            rate = int.from_bytes(audio[position + 16:position + 20], "little")
+            # Calculé comme le décodeur (fréquence × voies × bits), jamais lu dans le champ « débit », falsifiable.
+            channels = int.from_bytes(audio[position + 10:position + 12], "little")
+            frequency = int.from_bytes(audio[position + 12:position + 16], "little")
+            bits = int.from_bytes(audio[position + 22:position + 24], "little")
+            rate = frequency * channels * bits // 8
         elif chunk == b"data":
             size = length
         position += 8 + length + length % 2
@@ -134,13 +138,13 @@ class Transcription:
             failure = ProviderError("external_unavailable")
         except (JobError, ProviderError) as error:
             failure = error
-        # Rien n'est parti, ou OpenRouter a refusé sans facturer (clé refusée, crédit épuisé, requête invalide) : la phrase
-        # ne compte pas et la réservation est remise à zéro. Sinon (délai, 5xx, réponse invalide), elle peut avoir été
-        # facturée : l'estimation reste comptée sous les plafonds du joueur.
-        if not state.get("sent") or state.get("billed") is False:
+        # Rien n'est parti : la phrase ne compte pas. Rien n'est parti ou OpenRouter a refusé sans facturer (clé refusée,
+        # crédit épuisé, requête invalide) : la réservation est remise à zéro. Sinon (délai, 5xx, réponse invalide), elle
+        # peut avoir été facturée : l'estimation reste comptée sous les plafonds du joueur.
+        if not state.get("sent"):
             self.refund(charged)
-            if state.get("reservation"):
-                await self.settle(state["reservation"], Decimal("0"))
+        if state.get("reservation") and (not state.get("sent") or state.get("billed") is False):
+            await self.settle(state["reservation"], Decimal("0"))
         raise failure
 
     async def settle(self, reservation, cost):

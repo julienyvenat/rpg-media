@@ -156,10 +156,8 @@ def test_provider_failure_falls_back_and_frees_what_was_not_billed(fallback, sta
         response = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
         again = client.post("/api/v1/transcriptions", json=request_body(external_consent=True), headers=table(key))
     assert response.status_code == 503 and code(response) == "external_unavailable"
-    if billed:
-        assert hub.settled == [] and again.status_code == 429
-    else:
-        assert hub.settled == [("provider-use/1", Decimal("0"))] * 2 and code(again) == "external_unavailable"
+    assert again.status_code == 429  # envoyée : la phrase compte, même refusée (pas d'appels illimités)
+    assert hub.settled == ([] if billed else [("provider-use/1", Decimal("0"))])
 
 
 def test_a_reservation_that_never_left_is_freed(fallback):
@@ -185,7 +183,9 @@ def test_never_more_than_30_seconds_leave(fallback):
         audio.writeframes(b"\x00\x00" * 8000 * 31)
     client, hub, openrouter = start()
     with client:
-        for audio in (output.getvalue(), b"OggS\x00" + b"\x00" * (481 * 1024)):
+        forged = bytearray(output.getvalue())
+        forged[28:32] = (10 ** 9).to_bytes(4, "little")  # champ « débit » falsifié : ignoré
+        for audio in (output.getvalue(), bytes(forged), b"OggS\x00" + b"\x00" * (481 * 1024)):
             response = client.post("/api/v1/transcriptions", json=request_body(audio=audio, external_consent=True),
                                    headers=table(key))
             assert response.status_code == 422 and code(response) == "audio_too_long"

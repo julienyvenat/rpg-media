@@ -82,12 +82,13 @@ base64 dans son format d'origine, langue du joueur, mêmes noms connus en invite
   invalide, coût absent), l'estimation reste comptée : l'appel a peut-être été facturé. Le journal de
   rpg-media porte l'événement `transcription_external` (campagne, fournisseur, modèle, coût), jamais l'audio ni le texte.
 - **Un seul envoi**, sans relance (il peut être facturé), coupé à `MEDIA_TRANSCRIPTION_EXTERNAL_TIMEOUT` (10 s) : avec
-  l'accord, la réponse peut donc arriver jusqu'à ~4 s + 15 s (délai du PC, puis hub et OpenRouter). La table attend en
+  l'accord, la réponse peut donc arriver jusqu'à ~4 s + 15 s (délai du PC, puis hub et OpenRouter), plus 5 s au pire
+  pour remettre une réservation à zéro dans le hub. La table attend en
   conséquence ou bascule plus tôt d'elle-même.
-- **Quota** : la phrase envoyée compte comme une autre ; refusée sans facture (pas de clé, plafond, refus sûr
-  d'OpenRouter), elle ne compte pas.
+- **Quota** : la phrase envoyée à OpenRouter compte comme une autre, même refusée ; refusée avant l'envoi (pas de clé,
+  plafond), elle ne compte pas.
 - **30 s au plus vers l'extérieur** : le PC mesure la durée au décodage, rpg-media ne décode pas. Avant l'envoi, la durée
-  est lue dans l'en-tête d'un WAV ; un format compressé est borné à 480 Kio (30 s au débit par défaut de MediaRecorder,
+  est calculée depuis l'en-tête d'un WAV (fréquence, voies, bits ; jamais le champ « débit ») ; un format compressé est borné à 480 Kio (30 s au débit par défaut de MediaRecorder,
   128 kbit/s). Au-delà : 422 `audio_too_long`, rien ne part.
 - **Effet de bord connu** : les plafonds sont partagés avec le MJ IA. Un joueur qui prête aussi sa clé au MJ IA peut
   l'épuiser en transcriptions ; la relève est alors annoncée à la table, sans montant.
