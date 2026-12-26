@@ -1,7 +1,8 @@
 """Models retained by the GTX 1080 bench (27/11/2026), all in fp32: fp16 is slow on Pascal and degraded the voices.
 
 Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
-first. M-LSD (map walls, 6 MB) stays loaded beside it. Music (ACE-Step 1.5) runs in a separate process, after
+first. M-LSD (map walls, 6 MB) stays loaded beside it. Whisper large-v3-turbo int8 (1.2 GB, Whisper bench of 26/12/2026)
+stays loaded beside the image model; the fp32 voice fills the card, so the voice and Whisper replace each other. Music (ACE-Step 1.5) runs in a separate process, after
 everything here is unloaded (CDC Musique générée en local, lot 1, `gpu_worker/music.py`).
 """
 from __future__ import annotations
@@ -28,7 +29,12 @@ MODELS = {
     "cutout": os.environ.get("GPU_CUTOUT_MODEL", "isnet-general-use"),
     # Musique générée (MG-11, banc du 22/12) : ACE-Step 1.5 turbo (MIT), bf16 + délestage, dans un processus à part.
     "music": "ACE-Step/Ace-Step1.5",
+    # Saisie vocale (SV-4, banc Whisper du 26/12) : faster-whisper large-v3-turbo int8, vocabulaire en initial_prompt.
+    "transcription": os.environ.get("GPU_TRANSCRIPTION_MODEL", "large-v3-turbo"),
 }
+VOICE_KINDS = ("design", "clone")
+SAMPLE_RATE = 16000
+VOCABULARY_PROMPT = {"fr": "Partie de jeu de rôle. Noms propres : ", "en": "Role-playing game session. Proper names: "}
 LOG = logging.getLogger("gpu_worker")
 # Environnement Python de la musique (Python 3.12, ACE-Step 1.5) et délai d'un lot : chargement, 1 à 2 morceaux de 3 min.
 MUSIC_PYTHON = os.environ.get("GPU_MUSIC_PYTHON", "/opt/music/bin/python")
@@ -45,6 +51,7 @@ class GpuBackend:
         self.kind, self.model = None, None
         self.walls_model = None  # M-LSD (6 Mo) reste chargé à côté du modèle de voix ou d'image : rien à recharger
         self.cutout_session = None  # rembg (180 Mo, processeur) : chargé au premier jeton, puis gardé
+        self.whisper = None  # à côté du modèle d'images ; jamais avec la voix
 
     def models(self):
         return {**MODELS, "loaded": self.kind}
@@ -63,6 +70,7 @@ class GpuBackend:
 
     def unload(self):
         """Rend la carte : la musique tourne dans un autre processus, qui a besoin de toute la VRAM libre."""
+        self.unload_whisper()
         if self.model is None and self.walls_model is None:
             return
         import torch
@@ -71,11 +79,52 @@ class GpuBackend:
         gc.collect()
         torch.cuda.empty_cache()
 
+    def unload_whisper(self):
+        if self.whisper is not None:
+            # CTranslate2 garde ses poids tant qu'une référence vit : les libérer explicitement (banc du 26/12).
+            self.whisper.model.unload_model()
+            self.whisper = None
+            gc.collect()
+
+    def load_whisper(self):
+        if self.whisper is None:
+            if self.kind in VOICE_KINDS:  # permutation : la voix fp32 ne laisse pas la place (~2,4 s mesurées)
+                import torch
+
+                self.kind, self.model = None, None
+                gc.collect()
+                torch.cuda.empty_cache()
+            from faster_whisper import WhisperModel
+
+            self.whisper = WhisperModel(MODELS["transcription"], device="cuda", compute_type="int8")
+        return self.whisper
+
+    def warm(self):
+        """Au démarrage du serveur : le premier chargement (lecture du disque, 5 à 6 s) ne tombe pas sur une phrase."""
+        self.load_whisper()
+
+    def decode(self, audio):
+        """Échantillons 16 kHz mono et durée en secondes, décodés en mémoire (PyAV), jamais écrits sur disque."""
+        from faster_whisper.audio import decode_audio
+
+        samples = decode_audio(io.BytesIO(audio), sampling_rate=SAMPLE_RATE)
+        return samples, len(samples) / SAMPLE_RATE
+
+    def transcribe(self, samples, lang, vocabulary):
+        """Réglage retenu au banc : faisceau 5, sans le texte précédent ni horodatage, noms connus du joueur en invite."""
+        model = self.load_whisper()
+        options = {"initial_prompt": VOCABULARY_PROMPT[lang] + ", ".join(vocabulary) + "."} if vocabulary else {}
+        segments, _ = model.transcribe(samples, language=lang, beam_size=5, condition_on_previous_text=False,
+                                       without_timestamps=True, vad_filter=False, **options)
+        return " ".join(segment.text.strip() for segment in segments).strip()  # le générateur fait le calcul
+
     def load(self, kind):
         if self.kind == kind:
             return self.model
         import torch
 
+        if kind in VOICE_KINDS:
+            self.unload_whisper()
         self.kind, self.model = None, None
         gc.collect()
         torch.cuda.empty_cache()

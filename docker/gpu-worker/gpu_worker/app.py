@@ -1,6 +1,7 @@
 """Local GPU server for rpg-media (CDC identité des PNJ, lot 1), run on the dedicated GTX 1080 PC.
 
 One job at a time: every model chosen at the bench (docs/banc-gtx1080 in rpg-platform) fills most of the 8 GB card.
+Live transcription (CDC Saisie vocale, lot 1) waits for the card ahead of every other request, for a bounded time.
 Contract: docs/local-gpu.md in rpg-media. No authentication: reachable only on the private network.
 """
 from __future__ import annotations
@@ -8,18 +9,26 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from contextlib import asynccontextmanager
+import heapq
+import itertools
 import logging
 import threading
+import time
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 LOG = logging.getLogger("gpu_worker")
 SIZES = {(1024, 1024), (1536, 1024), (1024, 1536)}
 MAX_REFERENCE_BYTES = 10 * 1024 * 1024
 MAX_MAP_BYTES = 16 * 1024 * 1024
+MAX_AUDIO_BYTES = 2 * 1024 * 1024
+MAX_AUDIO_SECONDS = 30.0
+LIVE, QUEUED = 0, 1  # priorités de la carte : transcription en direct (SV-10), puis tout le reste dans l'ordre
 
 
 class SpeechBody(BaseModel):
@@ -72,6 +81,69 @@ class MusicBody(BaseModel):
         return self
 
 
+class TranscribeBody(BaseModel):
+    """Phrase dictée (WebM/Opus, Ogg, MP4/AAC ou WAV, déjà vérifiée par rpg-media) ; `vocabulary` ne contient que les
+    noms connus du joueur (SV-8) ; `wait_s` borne l'attente de la carte avant la réponse « saturated » (SV-11)."""
+    model_config = ConfigDict(extra="forbid")
+    audio: str = Field(min_length=4, max_length=MAX_AUDIO_BYTES * 4 // 3 + 4)
+    lang: Literal["fr", "en"] = "fr"
+    vocabulary: list[str] = Field(default_factory=list, max_length=100)
+    wait_s: float = Field(default=1.0, ge=0, le=10)
+
+    @model_validator(mode="after")
+    def short_names(self):
+        if any(not 0 < len(name) <= 80 for name in self.vocabulary):
+            raise ValueError("vocabulary names are 1 to 80 characters")
+        return self
+
+
+class PriorityLock:
+    """Verrou de la carte : une transcription en direct (LIVE) passe devant toute voix, image, détection ou musique
+    en attente (QUEUED), sans interrompre le calcul en cours ; ordre d'arrivée à priorité égale."""
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._held = False
+        self._waiting: list[tuple[int, int]] = []
+        self._tickets = itertools.count()
+
+    def acquire(self, priority=QUEUED, timeout=None) -> bool:
+        with self._condition:
+            ticket = (priority, next(self._tickets))
+            heapq.heappush(self._waiting, ticket)
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while self._held or self._waiting[0] != ticket:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    self._waiting.remove(ticket)
+                    heapq.heapify(self._waiting)
+                    self._condition.notify_all()  # le suivant était peut-être derrière ce ticket
+                    return False
+                self._condition.wait(remaining)
+            heapq.heappop(self._waiting)
+            self._held = True
+            return True
+
+    def release(self):
+        with self._condition:
+            self._held = False
+            self._condition.notify_all()
+
+    def locked(self) -> bool:
+        return self._held
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+
+
+class Saturated(Exception):
+    """La carte est restée occupée au-delà de l'attente permise à une transcription."""
+
+
 class LoopNotFound(Exception):
     """Aucun point de coupe ne donne une boucle sans coupure, même avec une autre graine (MG-8)."""
 
@@ -100,15 +172,42 @@ def gpu_memory() -> tuple[int | None, int | None]:
 
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes, walls()
-    returning raw line segments of a map image, cutout() returning a transparent PNG and music() returning a WAV loop
-    with its measures (blocking)."""
-    app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None)
+    returning raw line segments of a map image, cutout() returning a transparent PNG, music() returning a WAV loop
+    with its measures, decode() returning audio samples and their duration and transcribe() returning text (blocking).
+    An optional warm() loads Whisper at startup, behind any request already waiting."""
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
-    lock = threading.Lock()
+    lock = PriorityLock()
 
     def locked(function, *args):
         with lock:
             return function(*args)
+
+    def live(wait, function, *args):
+        if not lock.acquire(LIVE, wait):
+            raise Saturated()
+        try:
+            return function(*args)
+        finally:
+            lock.release()
+
+    def warm():
+        try:
+            locked(backend.warm)
+        except Exception as error:  # PC sans réseau au premier lancement : Whisper se chargera à la première phrase
+            LOG.error("transcription warm-up failed (%s)", type(error).__name__)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if hasattr(backend, "warm"):
+            threading.Thread(target=warm, daemon=True).start()
+        yield
+
+    app = FastAPI(title="rpg-media GPU worker", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        # Jamais l'entrée en retour : elle peut être un audio, un texte ou un prompt « MJ seul ».
+        return JSONResponse({"detail": "invalid_request"}, status_code=422)
 
     async def exclusive(function, *args):
         # A single queue: the card never holds two models, and requests wait their turn.
@@ -177,6 +276,30 @@ def create_app(backend) -> FastAPI:
             ("Seconds", "duration_s"), ("Start", "start_s"), ("Cut", "cut_s"), ("Jump-Db", "jump_db"),
             ("Similarity", "similarity"))})
         return Response(audio, media_type="audio/wav", headers=headers)
+
+    @app.post("/transcribe")
+    async def transcribe(body: TranscribeBody):
+        # L'audio reste en mémoire : jamais écrit, jamais journalisé (SV-9), même en cas d'échec (nom de l'erreur seul).
+        try:
+            audio = base64.b64decode(body.audio, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "invalid_audio") from None
+        if len(audio) > MAX_AUDIO_BYTES:
+            raise HTTPException(422, "audio_too_large")
+        try:
+            samples, seconds = await asyncio.to_thread(backend.decode, audio)  # processeur, sans attendre la carte
+        except Exception:
+            raise HTTPException(422, "invalid_audio") from None
+        if seconds > MAX_AUDIO_SECONDS:
+            raise HTTPException(422, "audio_too_long")
+        try:
+            text = await asyncio.to_thread(live, body.wait_s, backend.transcribe, samples, body.lang, body.vocabulary)
+        except Saturated:
+            raise HTTPException(503, "saturated") from None
+        except Exception as error:
+            LOG.error("transcription failed (%s)", type(error).__name__)
+            raise HTTPException(500, "generation_failed") from None
+        return {"text": text, "model": backend.models().get("transcription")}
 
     @app.post("/walls")
     async def walls(body: WallsBody):

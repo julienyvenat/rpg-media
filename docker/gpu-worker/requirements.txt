@@ -10,3 +10,5 @@ uvicorn>=0.29,<1
 controlnet_aux==0.0.10
 # rembg (jeton détouré d'un portrait, ID-12), sur le processeur ; 2.0.69 est la dernière pour le Python 3.10 de l'image.
 rembg[cpu]==2.0.69
+# Saisie vocale (SV-4) : faster-whisper, même version que le banc Whisper du 26/12 (rpg-platform bench/gpu).
+faster-whisper==1.2.1

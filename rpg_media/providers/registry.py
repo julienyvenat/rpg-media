@@ -3,6 +3,7 @@ import os
 from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
+from .transcription import FakeTranscriber, LocalTranscriber
 from .local_gpu import LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
 from .music import FakeMusicProvider
 from .openrouter_speech import OpenRouterSpeechProvider
@@ -99,6 +100,21 @@ def local_wall_detector():
     if not gpu:
         return None
     return LocalWallDetector(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_TIMEOUT", "600")))
+
+
+def transcriber_from_env():
+    """Saisie vocale (lot 1) : Whisper du PC de calcul local si MEDIA_LOCAL_GPU_URL est donné, ou le faux
+    (`MEDIA_TRANSCRIPTION_PROVIDER=fake`, tests et démo sans PC) ; None sinon (`transcription_unavailable`)."""
+    choice = os.environ.get("MEDIA_TRANSCRIPTION_PROVIDER", "local")
+    if choice not in ("local", "fake"):
+        raise ValueError("Invalid transcription provider")
+    if choice == "fake":
+        return FakeTranscriber()
+    gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
+    if not gpu:
+        return None
+    return LocalTranscriber(url=gpu, timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_TIMEOUT", "4")),
+                            wait=float(os.environ.get("MEDIA_TRANSCRIPTION_WAIT", "1")))
 
 
 def local_cutout():
