@@ -4,6 +4,7 @@ La table relaie l'audio du joueur avec son identité de service et les noms qu'i
 ni audio, ni texte, ni vocabulaire, en base, sur disque ou dans un journal (SV-9). Contrat : docs/transcription.md."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 from collections import defaultdict, deque
@@ -25,7 +26,8 @@ class TranscriptionRequest(BaseModel):
     player_sub: str = Field(min_length=1, max_length=200)
     lang: Literal["fr", "en"] = "fr"
     vocabulary: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=100)
-    # Plafond large ici : la taille décodée est vérifiée ensuite, pour répondre `audio_too_large` (413).
+    # Plafond large ici : la taille décodée est vérifiée ensuite, pour répondre `audio_too_large` (413) jusqu'à ~6 Mio ;
+    # au-delà, `validation_error` (422).
     audio: str = Field(max_length=4 * MAX_AUDIO_BYTES)
 
 
@@ -62,8 +64,16 @@ class Transcription:
         if len(recent) >= self.per_minute:
             raise JobError("transcription_quota_exceeded")
         recent.append(now)
+        return recent
 
     async def transcribe(self, body: TranscriptionRequest, principal):
+        """Tout l'appel, hub compris, tient dans le délai (4 s) : au-delà, « saturé » et l'appelant bascule (SV-11)."""
+        try:
+            return await asyncio.wait_for(self.answer(body, principal), getattr(self.transcriber, "timeout", 4.0))
+        except asyncio.TimeoutError:
+            raise ProviderError("transcription_saturated") from None
+
+    async def answer(self, body: TranscriptionRequest, principal):
         # La table seule appelle (identité de service, MJ de la campagne) ; un joueur passe toujours par elle.
         await self.queue.authorize(principal, body.campaign_ref, submitting=True)
         if principal.get("sub") != "service/table":
@@ -79,7 +89,13 @@ class Transcription:
             raise JobError("audio_invalid")
         # Noms connus du joueur seulement, tels que la table les envoie : jamais complétés ici (SV-8).
         vocabulary = list(dict.fromkeys(name.strip() for name in body.vocabulary if name.strip()))
-        self.spend(body)
         if self.transcriber is None:
             raise ProviderError("transcription_unavailable")
-        return await self.transcriber.transcribe(audio, body.lang, vocabulary)
+        recent = self.spend(body)
+        stamp = recent[-1]
+        try:
+            return await self.transcriber.transcribe(audio, body.lang, vocabulary)
+        except ProviderError as error:
+            if error.code == "transcription_saturated" and stamp in recent:  # rien de transcrit : ne compte pas
+                recent.remove(stamp)
+            raise

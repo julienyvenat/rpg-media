@@ -113,8 +113,7 @@ def transcriber_from_env():
     gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
     if not gpu:
         return None
-    return LocalTranscriber(url=gpu, timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_TIMEOUT", "4")),
-                            wait=float(os.environ.get("MEDIA_TRANSCRIPTION_WAIT", "1")))
+    return LocalTranscriber(url=gpu, timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_TIMEOUT", "4")))
 
 
 def local_cutout():

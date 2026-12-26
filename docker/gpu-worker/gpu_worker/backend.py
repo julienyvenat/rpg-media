@@ -99,6 +99,11 @@ class GpuBackend:
             self.whisper = WhisperModel(MODELS["transcription"], device="cuda", compute_type="int8")
         return self.whisper
 
+    def transcription_seconds(self):
+        """Durée prévue d'une phrase selon la carte (banc du 26/12) : 1 s Whisper chargé, 3 s s'il faut le charger
+        (permutation avec la voix : 2,4 s mesurées)."""
+        return 1.0 if self.whisper is not None else 3.0
+
     def warm(self):
         """Au démarrage du serveur : le premier chargement (lecture du disque, 5 à 6 s) ne tombe pas sur une phrase."""
         self.load_whisper()

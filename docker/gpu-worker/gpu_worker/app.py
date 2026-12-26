@@ -83,12 +83,13 @@ class MusicBody(BaseModel):
 
 class TranscribeBody(BaseModel):
     """Phrase dictée (WebM/Opus, Ogg, MP4/AAC ou WAV, déjà vérifiée par rpg-media) ; `vocabulary` ne contient que les
-    noms connus du joueur (SV-8) ; `wait_s` borne l'attente de la carte avant la réponse « saturated » (SV-11)."""
+    noms connus du joueur (SV-8) ; `budget_s` est le temps laissé au serveur pour répondre : au-delà, « saturated »
+    tout de suite plutôt qu'un calcul que l'appelant n'attendra plus (SV-11)."""
     model_config = ConfigDict(extra="forbid")
     audio: str = Field(min_length=4, max_length=MAX_AUDIO_BYTES * 4 // 3 + 4)
     lang: Literal["fr", "en"] = "fr"
     vocabulary: list[str] = Field(default_factory=list, max_length=100)
-    wait_s: float = Field(default=1.0, ge=0, le=10)
+    budget_s: float = Field(default=3.5, gt=0, le=10)
 
     @model_validator(mode="after")
     def short_names(self):
@@ -182,10 +183,17 @@ def create_app(backend) -> FastAPI:
         with lock:
             return function(*args)
 
-    def live(wait, function, *args):
-        if not lock.acquire(LIVE, wait):
+    def cost():
+        return backend.transcription_seconds() if hasattr(backend, "transcription_seconds") else 1.0
+
+    def live(budget, start, function, *args):
+        # Attendre la carte tant que le calcul prévu (Whisper chargé ou permutation avec la voix) tient encore dans le
+        # temps laissé ; revérifier une fois la carte obtenue, l'état a pu changer pendant l'attente.
+        if not lock.acquire(LIVE, max(0.0, budget - cost() - (time.monotonic() - start))):
             raise Saturated()
         try:
+            if time.monotonic() - start + cost() > budget:
+                raise Saturated()
             return function(*args)
         finally:
             lock.release()
@@ -195,6 +203,11 @@ def create_app(backend) -> FastAPI:
             locked(backend.warm)
         except Exception as error:  # PC sans réseau au premier lancement : Whisper se chargera à la première phrase
             LOG.error("transcription warm-up failed (%s)", type(error).__name__)
+
+    def rewarm():
+        """Après une musique, qui rend toute la carte : recharger Whisper derrière les demandes déjà en attente."""
+        if hasattr(backend, "warm"):
+            threading.Thread(target=warm, daemon=True).start()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -262,6 +275,12 @@ def create_app(backend) -> FastAPI:
 
     @app.post("/music")
     async def music(body: MusicBody):
+        try:
+            return await compose(body)
+        finally:
+            rewarm()
+
+    async def compose(body: MusicBody):
         # Même file que la voix et l'image : le moteur décharge leur modèle, puis la musique tourne dans un autre
         # processus, qui rend la carte en se terminant.
         if body.lyrics is not None:
@@ -279,6 +298,7 @@ def create_app(backend) -> FastAPI:
 
     @app.post("/transcribe")
     async def transcribe(body: TranscribeBody):
+        start = time.monotonic()
         # L'audio reste en mémoire : jamais écrit, jamais journalisé (SV-9), même en cas d'échec (nom de l'erreur seul).
         try:
             audio = base64.b64decode(body.audio, validate=True)
@@ -293,7 +313,7 @@ def create_app(backend) -> FastAPI:
         if seconds > MAX_AUDIO_SECONDS:
             raise HTTPException(422, "audio_too_long")
         try:
-            text = await asyncio.to_thread(live, body.wait_s, backend.transcribe, samples, body.lang, body.vocabulary)
+            text = await asyncio.to_thread(live, body.budget_s, start, backend.transcribe, samples, body.lang, body.vocabulary)
         except Saturated:
             raise HTTPException(503, "saturated") from None
         except Exception as error:

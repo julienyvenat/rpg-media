@@ -27,18 +27,19 @@ class TranscriptionResult:
 class LocalTranscriber(LocalGpu):
     """faster-whisper large-v3-turbo int8 sur la GTX 1080 (banc du 26/12/2026), coût nul, rien ne sort du réseau privé.
 
-    `timeout` borne l'appel entier, `wait` le temps que le serveur peut attendre la carte avant de répondre `saturated`
-    (la permutation avec le modèle de voix coûte ~2,4 s : 1 + 2,4 + marge tient sous 4 s)."""
+    `timeout` borne l'appel entier ; le serveur reçoit ce délai moins `margin` (envoi de l'audio, réponse) et répond
+    `saturated` dès que la phrase n'y tiendrait plus, selon ce qui occupe la carte."""
     name = "local-whisper"
 
-    def __init__(self, *, url, transport=None, timeout=4.0, wait=1.0):
-        if not 0 <= wait < timeout <= 30:
+    def __init__(self, *, url, transport=None, timeout=4.0, margin=0.5):
+        if not 0 <= margin < timeout <= 30:
             raise ProviderError("provider_not_configured")
         super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=64 * 1024)
-        self.wait = wait
+        self.budget = min(10.0, timeout - margin)
 
     async def transcribe(self, audio: bytes, lang: str, vocabulary: list[str]) -> TranscriptionResult:
-        body = {"audio": base64.b64encode(audio).decode(), "lang": lang, "vocabulary": vocabulary, "wait_s": self.wait}
+        body = {"audio": base64.b64encode(audio).decode(), "lang": lang, "vocabulary": vocabulary,
+                "budget_s": self.budget}
         try:
             async with self.client(self.timeout) as client:
                 # Le délai couvre l'échange entier (connexion, attente de la carte, réponse), pas chaque lecture.

@@ -76,7 +76,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
-| `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","wait_s"}` | `{"text","model"}` ; 503 `saturated` si la carte reste occupée plus de `wait_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
+| `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","wait_s"}` | `{"text","model"}` ; 503 `saturated` si la phrase ne tient plus dans `budget_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
 
 Erreurs : 422 pour une demande invalide (`invalid_request`, sans recopier l'entrée), 500 `generation_failed` sans le
 texte, le prompt ni l'audio (ils peuvent être « MJ seul » ou privés). rpg-media traduit tout échec en `provider_unavailable`, sauf le 409 `loop_not_found` de `/music`.
@@ -130,7 +130,7 @@ l'image.
 
 Whisper `large-v3-turbo` int8 (faster-whisper 1.2.1, CTranslate2 4.9.4, `CT2_CUDA_ALLOCATOR=cuda_malloc_async` comme
 au banc) reste chargé à côté du modèle d'images ; avec la voix, les deux se remplacent. Il est chargé au démarrage du
-serveur. Poids (~1,6 Go) téléchargés au premier démarrage dans le volume `hf-cache`. Serveur d'avant ce lot : 404 sur
+serveur et rechargé après chaque musique. Poids (~1,6 Go) téléchargés au premier démarrage dans le volume `hf-cache`. Serveur d'avant ce lot : 404 sur
 `/transcribe`, `transcription_unavailable` côté rpg-media ; **reconstruire** l'image. Contrat complet :
 [transcription](transcription.md).
 

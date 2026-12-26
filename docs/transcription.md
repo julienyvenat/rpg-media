@@ -42,12 +42,12 @@ Réponse `200`, `Cache-Control: no-store` :
 | HTTP | Code | Cas | Ce que fait l'appelant |
 |---|---|---|---|
 | 401 / 403 | `unauthorized` / `forbidden` | Pas la table, table pas MJ, joueur pas membre | Rien à transcrire |
-| 413 | `audio_too_large` | Plus de 2 Mio | Phrase plus courte, ou clavier |
+| 413 | `audio_too_large` | Plus de 2 Mio (au-delà de ~6 Mio, le corps est refusé en `validation_error`) | Phrase plus courte, ou clavier |
 | 422 | `audio_invalid` | Base64 invalide, format inconnu ou audio indécodable | Clavier |
 | 422 | `audio_too_long` | Plus de 30 s (mesuré au décodage) | Phrase plus courte, ou clavier |
 | 422 | `validation_error` | Corps invalide (champ inconnu, vocabulaire trop long…) | — |
 | 429 | `transcription_quota_exceeded` | Plus de 20 phrases par minute pour ce joueur dans cette campagne | Clavier, réessayer plus tard |
-| 503 | `transcription_saturated` | Carte occupée : pas de réponse en **4 s** | Bascule tout de suite (SV-11) : reconnaissance du navigateur, sinon clavier ; plus tard, API de secours (lot 3) |
+| 503 | `transcription_saturated` | Pas de réponse possible en **4 s** (carte occupée, ou hub lent : le délai couvre tout l'appel) | Bascule tout de suite (SV-11) : reconnaissance du navigateur, sinon clavier ; plus tard, API de secours (lot 3) |
 | 503 | `transcription_unavailable` | Pas de PC configuré, PC éteint, serveur d'avant ce lot, échec de Whisper | Même bascule |
 | 503 | `hub_unavailable` | Appartenance impossible à vérifier | Même bascule |
 
@@ -56,7 +56,7 @@ Une transcription en panne ne bloque jamais : le clavier reste toujours disponib
 ### Quotas
 
 20 phrases par minute glissante par joueur et par campagne (`MEDIA_TRANSCRIPTION_PER_MINUTE`), comptées en mémoire et
-remises à zéro au redémarrage. La carte sert une phrase à la fois : un micro bloqué ne doit pas la monopoliser. Coût nul
+remises à zéro au redémarrage. Une phrase refusée « saturé » ne compte pas. La carte sert une phrase à la fois : un micro bloqué ne doit pas la monopoliser. Coût nul
 sur le PC : aucune réservation de budget.
 
 ## Sur le PC de calcul
@@ -69,13 +69,16 @@ rpg-media envoie la phrase à `POST /transcribe` du serveur GPU ([local-gpu](loc
 - **Priorité « en direct » (SV-10)** : la carte passe à la transcription avant toute voix, image, détection de murs ou
   musique **en attente**, sans interrompre le calcul en cours. Les jobs de rpg-media n'attendent pas la transcription
   dans leur file : elle ne passe pas par `jobs.py`.
-- **Délai borné (SV-11)** : le serveur attend la carte au plus `MEDIA_TRANSCRIPTION_WAIT` (1 s), puis répond
-  `saturated` ; rpg-media coupe l'échange entier à `MEDIA_TRANSCRIPTION_TIMEOUT` (4 s, seuil du CDC). Une image dure
-  environ 20 s, une voix plus de 30 s : pendant elles, la réponse est « saturé » en 1 s.
+- **Délai borné (SV-11)** : rpg-media coupe tout l'appel (hub compris) à `MEDIA_TRANSCRIPTION_TIMEOUT` (4 s, seuil du
+  CDC) et laisse au serveur ce délai moins 0,5 s (`budget_s`). Le serveur attend la carte tant que la phrase y tient
+  encore : 1 s de calcul si Whisper est chargé, 3 s s'il faut le charger (permutation avec la voix). Il revérifie une
+  fois la carte obtenue et répond `saturated` plutôt que de calculer une phrase que personne n'attend plus. Une image
+  dure environ 20 s, une voix plus de 30 s : la transcription ne passe que si elles finissent à temps.
 - **Mémoire** : Whisper reste chargé à côté du modèle d'images. Le modèle de voix (fp32) remplit la carte : on
   **permute**. Une phrase dite après une voix décharge la voix et charge Whisper (~2,4 s mesurées, sous les 4 s) ; la voix
-  suivante fait l'inverse. La musique rend toute la carte, Whisper compris. Whisper est chargé au démarrage du serveur
-  (5 à 6 s depuis le disque), pour que ce délai ne tombe pas sur une phrase.
+  suivante fait l'inverse. La musique rend toute la carte, Whisper compris : il est rechargé juste après elle, derrière les
+  demandes déjà en attente. Il est aussi chargé au démarrage du serveur (5 à 6 s depuis le disque), pour que ce délai ne
+  tombe pas sur une phrase.
 
 ## Configuration de rpg-media
 
@@ -83,8 +86,7 @@ rpg-media envoie la phrase à `POST /transcribe` du serveur GPU ([local-gpu](loc
 |---|---|---|
 | `MEDIA_LOCAL_GPU_URL` | absent | Serveur GPU. Absent : `transcription_unavailable` (sauf faux ci-dessous). |
 | `MEDIA_TRANSCRIPTION_PROVIDER` | `local` | `fake` : `fake-transcription`, texte stable reprenant le premier nom du vocabulaire, pour les tests des autres services et la démo sans PC. |
-| `MEDIA_TRANSCRIPTION_TIMEOUT` | `4` | Délai de l'échange entier avec le PC, en secondes. |
-| `MEDIA_TRANSCRIPTION_WAIT` | `1` | Attente de la carte permise au serveur avant `saturated` (inférieure au délai). |
+| `MEDIA_TRANSCRIPTION_TIMEOUT` | `4` | Délai de tout l'appel (hub et PC), en secondes. |
 | `MEDIA_TRANSCRIPTION_PER_MINUTE` | `20` | Quota par joueur et par campagne. |
 
 ## Hors de ce lot
@@ -99,6 +101,7 @@ rpg-media envoie la phrase à `POST /transcribe` du serveur GPU ([local-gpu](loc
 ## Tests
 
 `tests/test_transcription.py` : verrou à priorité (le direct passe devant les images en attente, sans interrompre),
-réponse « saturé » bornée, permutation Whisper/voix du moteur, validation, droits (table seulement, joueur membre),
+réponse « saturé » bornée (carte, état qui change pendant l'attente, hub lent), permutation Whisper/voix du moteur,
+rechargement après une musique, validation, droits (table seulement, joueur membre),
 vocabulaire transmis tel quel et jamais complété, quota, aucun octet d'audio dans les fichiers, la base ou les journaux
 après la transcription, PC absent, éteint ou périmé.

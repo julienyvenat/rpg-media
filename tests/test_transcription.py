@@ -47,6 +47,9 @@ class Transcribing(FakeBackend):
     def models(self):
         return {**super().models(), "transcription": "fake-whisper"}
 
+    def transcription_seconds(self):
+        return 0.05
+
     def decode(self, audio):
         if not audio.startswith(b"RIFF"):
             raise ValueError("not audio " + audio[:40].hex())
@@ -60,7 +63,7 @@ class Transcribing(FakeBackend):
 
 def worker_body(audio=None, **changes):
     return {"audio": base64.b64encode(speech() if audio is None else audio).decode(), "lang": "fr",
-            "vocabulary": ["Brann", "Ysolde"], "wait_s": 1.0, **changes}
+            "vocabulary": ["Brann", "Ysolde"], "budget_s": 1.0, **changes}
 
 
 # --- Serveur GPU -------------------------------------------------------------------------------------------------
@@ -108,7 +111,7 @@ def test_worker_transcription_validation():
     client = TestClient(create_worker(backend))
     for body in (worker_body(audio=b"MP3...."), worker_body() | {"audio": "!!"}, worker_body() | {"lang": "de"},
                  worker_body() | {"vocabulary": ["x" * 81]}, worker_body() | {"vocabulary": ["n"] * 101},
-                 worker_body() | {"wait_s": 30}, worker_body() | {"extra": 1}):
+                 worker_body() | {"budget_s": 30}, worker_body() | {"extra": 1}):
         response = client.post("/transcribe", json=body)
         assert response.status_code == 422, body
         assert MARKER.hex() not in response.text and "not audio" not in response.text
@@ -127,7 +130,7 @@ def test_worker_answers_saturated_when_the_card_stays_busy():
             image = asyncio.create_task(client.post("/image", json={"prompt": "p", "width": 1024, "height": 1024}))
             await asyncio.sleep(0.1)
             start = time.monotonic()
-            live = await client.post("/transcribe", json=worker_body(wait_s=0.2))
+            live = await client.post("/transcribe", json=worker_body(budget_s=0.25))
             return live, time.monotonic() - start, await image
 
     live, waited, image = asyncio.run(scenario())
@@ -137,7 +140,7 @@ def test_worker_answers_saturated_when_the_card_stays_busy():
 
 def test_live_transcription_passes_before_queued_images():
     """SV-10 : demandée pendant une file d'images, la transcription passe juste après l'image en cours."""
-    backend = Transcribing(delay=0.15)
+    backend = Transcribing(delay=0.3)
     app = create_worker(backend)
 
     async def scenario():
@@ -146,8 +149,8 @@ def test_live_transcription_passes_before_queued_images():
             for index in range(3):
                 images.append(asyncio.create_task(client.post("/image", json={"prompt": f"p{index}", "width": 1024,
                                                                              "height": 1024})))
-                await asyncio.sleep(0.03)
-            live = await client.post("/transcribe", json=worker_body(wait_s=5))
+                await asyncio.sleep(0.1)
+            live = await client.post("/transcribe", json=worker_body(budget_s=5))
             return live, await asyncio.gather(*images)
 
     live, images = asyncio.run(scenario())
@@ -195,10 +198,19 @@ def test_backend_swaps_whisper_with_the_voice_and_keeps_it_beside_images(monkeyp
                           ("transcribe", "fr", "Partie de jeu de rôle. Noms propres : Brann, Ysolde.", 5, False)]
     backend.transcribe("samples", "en", [])
     assert events[2] == ("transcribe", "en", None, 5, False)  # sans vocabulaire, aucune invite ; modèle déjà chargé
+    monkeypatch.setitem(sys.modules, "diffusers", types.SimpleNamespace(StableDiffusionPipeline=types.SimpleNamespace(
+        from_pretrained=lambda name, **kwargs: events.append(("load-image",)) or types.SimpleNamespace(
+            to=lambda device: None, enable_vae_slicing=lambda: None))))
+    backend.load("image")
+    assert events[3:] == [("load-image",)] and backend.whisper is not None and backend.transcription_seconds() == 1.0
+    del events[3]
     backend.load("design")
     assert events[3:] == [("unload-whisper",), ("load-voice", backend.models()["design"])]
     backend.transcribe("samples", "fr", ["Brann"])
     assert backend.kind is None and events[5][0] == "load-whisper"  # permutation : la voix est rendue d'abord
+    backend.load("design")
+    assert backend.transcription_seconds() == 3.0  # la prochaine phrase devra recharger Whisper
+    backend.transcribe("samples", "fr", [])
     backend.unload()  # musique : la carte entière est rendue
     assert events[-1] == ("unload-whisper",) and backend.whisper is None
 
@@ -283,9 +295,11 @@ def test_only_a_member_of_the_campaign_gets_a_transcription(media):
     assert len(backend.calls) == 1
 
 
-def test_audio_is_never_kept_on_disk_in_the_database_or_in_the_logs(media, settings, caplog, tmp_path):
+def test_audio_is_never_kept_on_disk_in_the_database_or_in_the_logs(media, settings, caplog, tmp_path, monkeypatch):
     """SV-9 : après la transcription, aucun octet de l'audio ne reste dans les fichiers, la base ou les journaux."""
+    import tempfile
     build, key, _ = media
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # un fichier temporaire tomberait aussi sous tmp_path
     encoded = base64.b64encode(speech())
     with caplog.at_level(logging.DEBUG), build() as client:
         assert client.post("/api/v1/transcriptions", json=request_body(), headers=table(key)).status_code == 200
@@ -336,7 +350,7 @@ def test_busy_card_answers_saturated_within_the_bound(media):
     backend = Transcribing(delay=1.5)
     worker = create_worker(backend)
     transcriber = LocalTranscriber(url="http://gpu:8090", transport=httpx.ASGITransport(app=worker), timeout=1.0,
-                                   wait=0.3)
+                                   margin=0.5)
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=worker), base_url="http://gpu") as client:
@@ -350,7 +364,7 @@ def test_busy_card_answers_saturated_within_the_bound(media):
             return waited
 
     assert asyncio.run(scenario()) < 1.0
-    slow = LocalTranscriber(url="http://gpu:8090", timeout=0.2, wait=0.1,
+    slow = LocalTranscriber(url="http://gpu:8090", timeout=0.2, margin=0.1,
                             transport=httpx.ASGITransport(app=create_worker(Transcribing(delay=0.5))))
     with build(slow) as client:  # la transcription elle-même dépasse le délai : saturé aussi, jamais d'attente au-delà
         response = client.post("/api/v1/transcriptions", json=request_body(), headers=table(key))
@@ -393,7 +407,7 @@ def test_transcriber_from_env(monkeypatch):
     assert transcriber_from_env() is None
     monkeypatch.setenv("MEDIA_LOCAL_GPU_URL", "http://pc-gtx1080:8090")
     local = transcriber_from_env()
-    assert isinstance(local, LocalTranscriber) and (local.timeout, local.wait) == (4.0, 1.0)
+    assert isinstance(local, LocalTranscriber) and (local.timeout, local.budget) == (4.0, 3.5)
     monkeypatch.setenv("MEDIA_TRANSCRIPTION_PROVIDER", "fake")
     assert isinstance(transcriber_from_env(), FakeTranscriber)
     monkeypatch.setenv("MEDIA_TRANSCRIPTION_PROVIDER", "whisper-api")
@@ -406,3 +420,73 @@ def test_fake_transcriber_for_the_other_services():
     result = asyncio.run(FakeTranscriber().transcribe(speech(), "fr", ["Brann"]))
     assert (result.text, result.provider, result.external) == ("Je m'approche et je parle à Brann.", "fake-transcription", False)
     assert asyncio.run(FakeTranscriber().transcribe(speech(), "en", [])).text == "I step forward and speak."
+
+
+def test_worker_gives_up_when_the_card_changes_to_a_slower_state():
+    """Carte obtenue trop tard pour la phrase (la voix s'est chargée entre-temps) : « saturé » plutôt qu'un calcul jeté."""
+    backend = Transcribing(delay=0.4)
+    backend.transcription_seconds = lambda: backend.cost
+    backend.cost = 0.1
+    image = backend.image
+
+    def image_then_voice(*args):
+        result = image(*args)
+        backend.cost = 0.9  # la permutation coûtera plus que le temps restant
+        return result
+
+    backend.image = image_then_voice
+    app = create_worker(backend)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gpu") as client:
+            running = asyncio.create_task(client.post("/image", json={"prompt": "p", "width": 1024, "height": 1024}))
+            await asyncio.sleep(0.1)
+            live = await client.post("/transcribe", json=worker_body(budget_s=1.0))
+            return live, await running
+
+    live, image_response = asyncio.run(scenario())
+    assert live.status_code == 503 and live.json()["detail"] == "saturated" and image_response.status_code == 200
+    assert [call[0] for call in backend.calls] == ["image"]
+
+
+def test_whisper_is_reloaded_after_music():
+    """La musique rend toute la carte : Whisper est rechargé derrière elle, pour que la phrase suivante tienne en 4 s."""
+    backend = Transcribing()
+    warmed = threading.Event()
+    backend.warm = warmed.set
+    with TestClient(create_worker(backend)) as client:
+        warmed.wait(2)
+        warmed.clear()  # chargement au démarrage
+        assert client.post("/music", json={"prompt": "forest", "seed": 1}).status_code == 200
+        assert warmed.wait(2)
+
+
+def test_slow_hub_still_answers_saturated_within_the_bound():
+    """Le délai couvre tout l'appel, contrôles du hub compris : jamais d'attente au-delà (SV-11)."""
+    from rpg_media.core.transcription import Transcription, TranscriptionRequest
+
+    class Queue:
+        async def authorize(self, principal, campaign, submitting=False):
+            return "gm"
+
+        async def membership(self, principal, campaign):
+            await asyncio.sleep(2)
+            return "player"
+
+    transcriber = LocalTranscriber(url="http://gpu:8090", timeout=0.3, margin=0.1,
+                                   transport=httpx.ASGITransport(app=create_worker(Transcribing())))
+    service = Transcription(Queue(), transcriber)
+    start = time.monotonic()
+    with pytest.raises(ProviderError, match="transcription_saturated"):
+        asyncio.run(service.transcribe(TranscriptionRequest(**request_body()), {"sub": "service/table"}))
+    assert time.monotonic() - start < 1
+
+
+def test_saturated_sentences_do_not_use_the_quota(media):
+    build, key, _ = media
+    busy = LocalTranscriber(url="http://gpu:8090", transport=httpx.MockTransport(
+        lambda request: httpx.Response(503, json={"detail": "saturated"})))
+    with build(busy, transcription_per_minute=1) as client:
+        for _ in range(3):
+            response = client.post("/api/v1/transcriptions", json=request_body(), headers=table(key))
+            assert response.json()["error"]["details"][0]["code"] == "transcription_saturated"
