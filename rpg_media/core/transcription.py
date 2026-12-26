@@ -132,12 +132,22 @@ class Transcription:
         charged = [(recent, recent[-1])]
         state: dict = {}
         try:
-            return await asyncio.wait_for(self.external_call(body, audio, vocabulary, state),
-                                          getattr(self.external, "timeout", 10.0) + 5)
+            result = await asyncio.wait_for(self.external_call(body, audio, vocabulary, state),
+                                            getattr(self.external, "timeout", 10.0) + 5)
         except asyncio.TimeoutError:
             failure = ProviderError("external_unavailable")
         except (JobError, ProviderError) as error:
             failure = error
+        else:
+            if state.get("reservation"):
+                # Hors du délai du secours : la phrase est payée, une confirmation lente du hub ne la change jamais en 503.
+                if result.cost_usd is not None:
+                    await self.settle(state["reservation"], result.cost_usd)
+                # Fournisseur et coût tracés ; jamais l'audio, le texte ni le vocabulaire (SV-9).
+                LOGGER.info("External transcription", extra={
+                    "event": "transcription_external", "campaign": body.campaign_ref, "provider": result.provider,
+                    "model": result.model, "cost_usd": str(result.cost_usd) if result.cost_usd is not None else None})
+            return result
         # Rien n'est parti : la phrase ne compte pas. Rien n'est parti ou OpenRouter a refusé sans facturer (clé refusée,
         # crédit épuisé, requête invalide) : la réservation est remise à zéro. Sinon (délai, 5xx, réponse invalide), elle
         # peut avoir été facturée : l'estimation reste comptée sous les plafonds du joueur.
@@ -168,17 +178,10 @@ class Transcription:
             raise JobError("external_unavailable") from None
         state["sent"] = True
         try:
-            result = await self.external.transcribe(audio, body.lang, vocabulary, api_key=key)
+            return await self.external.transcribe(audio, body.lang, vocabulary, api_key=key)
         except ProviderError as error:
             state["billed"] = getattr(error, "billed", None)
             raise
-        if result.cost_usd is not None:
-            await self.settle(state["reservation"], result.cost_usd)
-        # Fournisseur et coût tracés ; jamais l'audio, le texte ni le vocabulaire (SV-9).
-        LOGGER.info("External transcription", extra={
-            "event": "transcription_external", "campaign": body.campaign_ref, "provider": result.provider,
-            "model": result.model, "cost_usd": str(result.cost_usd) if result.cost_usd is not None else None})
-        return result
 
     @staticmethod
     def refund(charged):

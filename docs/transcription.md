@@ -83,7 +83,8 @@ base64 dans son format d'origine, langue du joueur, mêmes noms connus en invite
   rpg-media porte l'événement `transcription_external` (campagne, fournisseur, modèle, coût), jamais l'audio ni le texte.
 - **Un seul envoi**, sans relance (il peut être facturé), coupé à `MEDIA_TRANSCRIPTION_EXTERNAL_TIMEOUT` (10 s) : avec
   l'accord, la réponse peut donc arriver jusqu'à ~4 s + 15 s (délai du PC, puis hub et OpenRouter), plus 5 s au pire
-  pour remettre une réservation à zéro dans le hub. La table attend en
+  pour confirmer le coût ou remettre une réservation à zéro dans le hub. Cette confirmation est hors du délai du
+  secours : une phrase transcrite (donc payée) est toujours rendue, même si le hub répond lentement. La table attend en
   conséquence ou bascule plus tôt d'elle-même.
 - **Quota** : la phrase envoyée à OpenRouter compte comme une autre, même refusée ; refusée avant l'envoi (pas de clé,
   plafond), elle ne compte pas.
