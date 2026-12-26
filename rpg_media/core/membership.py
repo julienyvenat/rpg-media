@@ -61,18 +61,21 @@ class HubMembership:
             return None
         return membership.role if campaign else "active"
 
+    async def _service_post(self, path, body):
+        """Appel de service à service vers le hub, avec le jeton machine `hub:membership`."""
+        token = self._token()
+        if inspect.isawaitable(token):
+            token = await token
+        async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
+                                     transport=self._transport) as client:
+            return await client.post(self.client.origin + path, json=body, headers={'Authorization': 'Bearer ' + token})
+
     async def member_key(self, owner_sub):
         """FIP-9, FIP-24 : texte chiffré de la clé OpenRouter que le membre a choisie pour ses images et voix, lu dans le
         hub au moment de l'usage (clé supprimée ou plus choisie : ``personal_key_missing``). Jamais la clé en clair."""
         try:
-            token = self._token()
-            if inspect.isawaitable(token):
-                token = await token
-            async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
-                                         transport=self._transport) as client:
-                response = await client.post(self.client.origin + '/api/v1/ai-providers/credential',
-                                             json={'user_id': owner_sub, 'kind': 'openrouter', 'purpose': 'media'},
-                                             headers={'Authorization': 'Bearer ' + token})
+            response = await self._service_post('/api/v1/ai-providers/credential',
+                                                 {'user_id': owner_sub, 'kind': 'openrouter', 'purpose': 'media'})
             if response.status_code in (403, 404):
                 raise JobError('personal_key_missing')
             response.raise_for_status()
@@ -84,3 +87,33 @@ class HubMembership:
         if not isinstance(ciphertext, str) or not ciphertext:
             raise JobError('hub_unavailable')
         return ciphertext
+
+    async def transcription_key(self, player_sub, campaign_ref, model, estimate_usd):
+        """Saisie vocale, lot 3 (SV-5) : la clé OpenRouter du joueur qui parle (texte chiffré) et la réservation de
+        l'estimation sous ses plafonds par séance et par mois, faite par le hub avant tout envoi. Pas de clé choisie pour
+        ses médias : ``external_key_missing`` ; plafond : ``external_cap_reached`` ; sinon ``external_unavailable``."""
+        try:
+            response = await self._service_post('/api/v1/ai-providers/credential', {
+                'user_id': player_sub, 'kind': 'openrouter', 'purpose': 'transcription', 'campaign_id': campaign_ref,
+                'model': model, 'estimate_usd': float(estimate_usd)})
+            if response.status_code == 404:
+                raise JobError('external_key_missing')
+            if response.status_code == 409:
+                raise JobError('external_cap_reached')
+            response.raise_for_status()
+            data = response.json()
+            ciphertext, reservation = data.get('ciphertext'), data.get('reservation')
+        except JobError:
+            raise
+        except Exception:
+            # 403 : clé pas cochée pour ses médias, plus membre, aucune séance ouverte ; hub injoignable.
+            raise JobError('external_unavailable') from None
+        if not isinstance(ciphertext, str) or not ciphertext or not isinstance(reservation, str) or not reservation:
+            raise JobError('external_unavailable')
+        return ciphertext, reservation
+
+    async def settle_transcription(self, reservation, cost_usd):
+        """Le coût renvoyé par OpenRouter remplace l'estimation (FIP-16) ; un échec laisse l'estimation comptée."""
+        response = await self._service_post('/api/v1/ai-providers/usage', {
+            'reservation': reservation, 'input_tokens': 0, 'output_tokens': 0, 'cost_usd': float(cost_usd)})
+        response.raise_for_status()

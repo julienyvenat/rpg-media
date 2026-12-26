@@ -68,14 +68,16 @@ def current_request_id() -> str | None:
 
 class JsonFormatter(logging.Formatter):
     def format(self, record):
-        event = getattr(record,'event',None) if record.name=='rpg.media' and getattr(record,'event',None) in ('http_request','mcp_tool','campaign_not_allocated') else 'library_event'
+        event = getattr(record,'event',None) if record.name=='rpg.media' and getattr(record,'event',None) in ('http_request','mcp_tool','campaign_not_allocated','transcription_external') else 'library_event'
         message = ('HTTP request completed' if event=='http_request' else 'MCP invocation completed' if event=='mcp_tool'
-                   else 'Hub reports media not allocated on campaign' if event=='campaign_not_allocated' else 'Library event')
+                   else 'Hub reports media not allocated on campaign' if event=='campaign_not_allocated'
+                   else 'External transcription' if event=='transcription_external' else 'Library event')
         fields = {"timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                   "level": record.levelname, "service": "rpg-media", "event": event, "message": message}
         fields.update(CONTEXT.get() or {})
         if record.name == "rpg.media":
-            for key in ("request_id", "method", "route", "status", "duration_ms", "tool", "campaign"):
+            for key in ("request_id", "method", "route", "status", "duration_ms", "tool", "campaign", "provider", "model",
+                        "cost_usd"):
                 if hasattr(record, key):
                     fields[key] = getattr(record, key)
         return redact(json.dumps(fields, ensure_ascii=False))
