@@ -63,6 +63,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
                 yield
         finally:
             await queue.stop()
+            if isinstance(queue.membership, HubMembership):
+                await queue.membership.close()
             store.close()
 
     app = FastAPI(title="rpg-media", version="0.1.0", docs_url="/api/docs", redoc_url=None,
