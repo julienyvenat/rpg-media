@@ -48,7 +48,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner --verbose --log-opts=HEAD .
       - name: Image Docker
-        run: docker build --quiet --tag verifications:ci .
+        # L'étape « library » télécharge toute la bibliothèque de sons (plusieurs minutes) : un dossier vide la remplace ici, car
+        # l'analyse ne porte que sur les paquets du système et de Python.
+        run: |
+          mkdir -p "$RUNNER_TEMP/sons/library"
+          docker build --quiet --tag verifications:ci --build-context library="$RUNNER_TEMP/sons" .
       - name: Dépendances, configuration et image (trivy)
         # CI-11 : une faille CRITIQUE ou HAUTE qui a un correctif fait échouer, dans les dépendances comme dans l'image ; les
         # autres sont signalées (journal et annotation). Mauvaise configuration : CRITIQUE bloque, HAUTE avertit. Une exception
