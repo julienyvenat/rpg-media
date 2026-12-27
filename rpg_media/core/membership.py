@@ -9,6 +9,7 @@ from rpg_kit.hub import AsyncHubClient, HubUnavailable
 from rpg_kit.secrets import read_token_file
 
 from .jobs import JobError
+from .keep_alive import KeepAlive
 from .observability import current_request_id
 from .service_token import ServiceTokenProvider
 
@@ -32,6 +33,7 @@ class HubMembership:
 
     def __init__(self, origin="https://hub.jdr.yvenat.eu", token_file=None, *, secret_file=None, transport=None, development=False):
         self.provider = None
+        transport = transport if transport is not None else KeepAlive()
         try:
             self.client = AsyncHubClient(origin, self._token, development=development, transport=transport)
         except ValueError:
@@ -60,6 +62,11 @@ class HubMembership:
         if not membership.active:
             return None
         return membership.role if campaign else "active"
+
+    async def close(self):
+        """Arrêt du service : ferme les connexions gardées vers le hub."""
+        if isinstance(self._transport, KeepAlive):
+            await self._transport.shut()
 
     async def _service_post(self, path, body):
         """Appel de service à service vers le hub, avec le jeton machine `hub:membership`."""

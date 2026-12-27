@@ -1,4 +1,5 @@
 """Campaign publication with fresh authority and durable idempotent receipts."""
+import asyncio
 from copy import deepcopy
 from uuid import UUID
 
@@ -11,6 +12,10 @@ from .observability import LOGGER
 from .jobs import JobError
 from .membership import CampaignNotAllocated
 from .models import Asset, VisibilityReceipt
+
+
+# Vérifications simultanées auprès du hub pour une lecture : assez pour un compte de 100 campagnes, sans l'inonder.
+MEMBERSHIP_CHECKS = 8
 
 
 class VisibilityChange(BaseModel):
@@ -35,17 +40,30 @@ class AssetVisibility:
     async def read_actor(self, principal):
         """Refresh campaign claims before filtering, counting and pagination."""
         result = deepcopy(principal)
-        result['campaigns'] = {}
-        for campaign, claimed in principal.get('campaigns', {}).items():
-            try:
-                current = await self.current(principal, campaign)
-            except CampaignNotAllocated:
-                # Explicit hub 403: media is not allocated on this campaign. No access through it; never a grant.
-                # One warning per campaign per call (dict keys are unique); campaign id only, no user data or token.
-                LOGGER.warning('campaign_not_allocated', extra={'event': 'campaign_not_allocated', 'campaign': str(campaign)[:128]})
-                continue
-            if current == claimed:
-                result['campaigns'][campaign] = claimed
+        claims = list(principal.get('campaigns', {}).items())
+        turns = asyncio.Semaphore(MEMBERSHIP_CHECKS)
+
+        async def check(campaign):
+            async with turns:
+                try:
+                    return await self.current(principal, campaign)
+                except CampaignNotAllocated:
+                    # Explicit hub 403: media is not allocated on this campaign. No access through it; never a grant.
+                    # One warning per campaign per call (dict keys are unique); campaign id only, no user data or token.
+                    LOGGER.warning('campaign_not_allocated', extra={'event': 'campaign_not_allocated', 'campaign': str(campaign)[:128]})
+                    return None
+
+        checks = [asyncio.ensure_future(check(campaign)) for campaign, _ in claims]
+        try:
+            roles = await asyncio.gather(*checks)
+        except BaseException:
+            # Any other hub failure refuses the whole read, as before; the remaining checks are dropped.
+            for task in checks:
+                task.cancel()
+            await asyncio.gather(*checks, return_exceptions=True)
+            raise
+        result['campaigns'] = {campaign: claimed for (campaign, claimed), current in zip(claims, roles)
+                               if current is not None and current == claimed}
         return result
 
     async def get(self, ident, principal):
