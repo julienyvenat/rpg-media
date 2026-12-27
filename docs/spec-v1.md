@@ -26,7 +26,7 @@ localement après génération : `columns`, `rows`, `cell_size_px`, origine
 `top-left`. La largeur et la hauteur sont des multiples de la taille de case.
 La grille est incluse dans l'empreinte et décrite dans les métadonnées.
 
-Stack du squelette : Python >= 3.10, FastAPI, SQLModel/SQLAlchemy, pytest,
+Stack du squelette : Python >= 3.11, FastAPI, SQLModel/SQLAlchemy, pytest,
 SDK MCP officiel, CLI `rpg-media serve` et `rpg-media mcp`.
 
 ## Stockage et identifiants
