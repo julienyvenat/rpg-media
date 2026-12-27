@@ -1,0 +1,3 @@
+# rembg (docker/gpu-worker) : la faille est dans son serveur HTTP (`/api/remove`), jamais lancé : le serveur GPU n'appelle que
+# la bibliothèque, avec un modèle fixe. La version corrigée (2.0.82) exige Python 3.11, absent de l'image CUDA (Ubuntu 22.04).
+CVE-2026-115924 exp:2027-03-31

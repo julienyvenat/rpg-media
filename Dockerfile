@@ -1,4 +1,4 @@
-FROM python:3.10-slim AS builder
+FROM python:3.12-slim AS builder
 ENV PIP_NO_CACHE_DIR=1
 WORKDIR /build
 COPY pyproject.toml README.md ./
@@ -7,11 +7,11 @@ RUN python -m pip wheel --wheel-dir /wheels .
 
 # Bibliothèque libre de droits (docs/library.md) : téléchargée et vérifiée par sha256 dans sa propre étape, gardée en
 # cache tant que le manifeste ne change pas.
-FROM python:3.10-slim AS library
+FROM python:3.12-slim AS library
 COPY rpg_media/library/library.json rpg_media/library/fetch.py /library-src/
 RUN python /library-src/fetch.py /library-src/library.json /library
 
-FROM python:3.10-slim AS runtime
+FROM python:3.12-slim AS runtime
 ARG RPG_UID=10001
 ARG RPG_GID=10001
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
