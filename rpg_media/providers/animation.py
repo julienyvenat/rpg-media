@@ -7,12 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-import struct
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .images import ProviderError
 
+EBML = b"\x1a\x45\xdf\xa3"
 MAX_SECONDS = 60.0  # LivePortrait : environ 12 s de calcul par seconde de vidéo (banc du 26/12), soit 12 min au plus
 
 
@@ -32,15 +32,14 @@ class AnimationResult:
 
 
 def validate_video(content: bytes, mime: str) -> None:
-    """MP4 seulement : la première boîte est `ftyp`."""
-    if mime != "video/mp4" or len(content) < 12 or content[4:8] != b"ftyp" or struct.unpack(">I", content[:4])[0] < 8:
+    """WebM seulement (VP9, comme les effets visuels de la TV) : l'en-tête EBML."""
+    if mime != "video/webm" or len(content) < 16 or not content.startswith(EBML):
         raise ProviderError("provider_invalid_response")
 
 
-def fake_mp4() -> bytes:
-    """Un en-tête MP4 minimal (boîtes `ftyp` et `mdat` vide) : assez pour les tests, pas pour un lecteur."""
-    ftyp = b"ftypisom" + struct.pack(">I", 512) + b"isomiso2avc1mp41"
-    return struct.pack(">I", len(ftyp) + 4) + ftyp + struct.pack(">I", 8) + b"mdat"
+def fake_webm() -> bytes:
+    """Un en-tête EBML de type `webm` : assez pour les tests, pas pour un lecteur."""
+    return EBML + b"\x9f\x42\x82\x84webm" + b"\x00" * 8
 
 
 class AnimationProvider:
@@ -64,7 +63,7 @@ class AnimationProvider:
 
 
 class FakeAnimationProvider(AnimationProvider):
-    """Fixture des tests des autres services : un en-tête MP4, sans calcul."""
+    """Fixture des tests des autres services : un en-tête WebM, sans calcul."""
     name = "fake-animation"
     model = "fake-animation"
     source = "Fake animation (fixture)"
@@ -78,4 +77,4 @@ class FakeAnimationProvider(AnimationProvider):
         self.calls.append(seconds)
         if self.fail:
             raise ProviderError(self.fail)
-        return AnimationResult(fake_mp4(), "video/mp4", self.name, self.model)
+        return AnimationResult(fake_webm(), "video/webm", self.name, self.model)

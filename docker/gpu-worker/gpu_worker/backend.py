@@ -285,7 +285,7 @@ class GpuBackend:
             return (Path(out) / "loop.wav").read_bytes(), result
 
     def animate(self, picture, seconds, *, command=None):
-        """MP4 du portrait qui parle pendant `seconds`, après déchargement de la voix ou de l'image ; le processus de
+        """WebM du portrait qui parle pendant `seconds`, après déchargement de la voix ou de l'image ; le processus de
         LivePortrait se termine avec la vidéo. `command` remplace la commande du processus en test."""
         self.unload()
         with tempfile.TemporaryDirectory() as out:
@@ -298,7 +298,7 @@ class GpuBackend:
             if process.returncode != 0:
                 LOG.error("animation process failed (code %s, %s)", process.returncode, exception_name(process.stderr))
                 raise RuntimeError("animation process failed")
-            return (Path(out) / "animation.mp4").read_bytes()
+            return (Path(out) / "animation.webm").read_bytes()
 
 
 def fish_weights():

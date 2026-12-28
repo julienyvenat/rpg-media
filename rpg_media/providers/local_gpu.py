@@ -162,7 +162,7 @@ class LocalMusicProvider(LocalGpu, MusicProvider):
 
 
 class LocalAnimationProvider(LocalGpu, AnimationProvider):
-    """Portrait qui parle (LivePortrait, MIT, banc du 26/12), pendant la durée d'une réplique ; MP4 H.264 sans son.
+    """Portrait qui parle (LivePortrait, MIT, banc du 26/12), pendant la durée d'une réplique ; WebM VP9 sans son.
 
     Le serveur décharge la voix ou l'image, puis anime le portrait dans un processus à part (comme la musique) d'après
     une vidéo de conduite livrée avec LivePortrait, à la durée demandée. Pas de repli : le portrait reste fixe."""
@@ -173,8 +173,8 @@ class LocalAnimationProvider(LocalGpu, AnimationProvider):
 
     async def generate(self, portrait, seconds):
         data = await self.post("/animate", {"image": base64.b64encode(portrait).decode(), "seconds": seconds})
-        validate_video(data, "video/mp4")
-        return AnimationResult(data, "video/mp4", self.name, self.model)
+        validate_video(data, "video/webm")
+        return AnimationResult(data, "video/webm", self.name, self.model)
 
 
 class LocalWallDetector(LocalGpu):

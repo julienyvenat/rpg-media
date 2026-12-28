@@ -82,7 +82,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
-| `POST /animate` | `{"image"` (PNG ou JPEG base64, 16 Mio au plus)`,"seconds"` (0 à 60)`}` | `video/mp4` H.264 sans son, du portrait qui parle pendant `seconds` ; processus à part, voir plus bas |
+| `POST /animate` | `{"image"` (PNG ou JPEG base64, 16 Mio au plus)`,"seconds"` (0 à 60)`}` | `video/webm` VP9 sans son, du portrait qui parle pendant `seconds` ; processus à part, voir plus bas |
 | `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","budget_s"}` | `{"text","model"}` ; 503 `saturated` si la phrase ne tient plus dans `budget_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
 
 Erreurs : 422 pour une demande invalide (`invalid_request`, sans recopier l'entrée), 500 `generation_failed` sans le
@@ -167,7 +167,8 @@ rpg-media envoie le portrait et la durée de la réplique (lue dans son audio, 6
 un usage non commercial, acceptable pour l'usage privé) dans un processus à part (`gpu_worker/animate.py`, Python 3.12
 dans `/opt/liveportrait-env`), en demi-précision. LivePortrait anime d'après une vidéo, pas d'après l'audio : la vidéo de
 conduite livrée (`d0.mp4`) est jouée en aller-retour jusqu'à la durée de la réplique ; le visage bouge et parle, sans
-synchronisation labiale. Sortie : MP4 H.264 yuv420p, 720 px de haut au plus, `moov` en tête. Un portrait sans visage
+synchronisation labiale. Sortie : WebM VP9, 720 px de haut au plus (le format que la TV lit déjà pour les effets visuels, y compris dans un
+Chromium sans H.264). Un portrait sans visage
 détectable (cadrage en pied, créature) fait échouer le job (`provider_unavailable`) : le portrait reste fixe.
 
 Coût mesuré au banc du 26/12 : environ 12 s de calcul par seconde de vidéo, 5,4 Go de VRAM ; une réplique de 6 s

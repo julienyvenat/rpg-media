@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from rpg_media.providers.images import ImageRequest, ProviderError
-from rpg_media.providers.animation import fake_mp4
+from rpg_media.providers.animation import fake_webm
 from rpg_media.providers.local_gpu import LocalAnimationProvider, LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
 from rpg_media.providers.music import MusicRequest
 from rpg_media.providers.speech import SpeechRequest
@@ -66,7 +66,7 @@ class FakeBackend:
 
     def animate(self, picture, seconds):
         self.work("animate", picture, seconds)
-        return fake_mp4()
+        return fake_webm()
 
     def music(self, prompt, bpm, seed, lyrics=None, vocal_language=None):
         if lyrics is not None:
@@ -573,12 +573,12 @@ def test_music_process_tries_another_seed_before_giving_up(tmp_path):
 
 
 def test_worker_animate_route():
-    """ID-14 : POST /animate rend le MP4 du portrait qui parle, dans la même file que la voix et l'image."""
+    """ID-14 : POST /animate rend le WebM du portrait qui parle, dans la même file que la voix et l'image."""
     backend = FakeBackend()
     client = TestClient(create_app(backend))
     picture = png(64, 96)
     response = client.post("/animate", json={"image": base64.b64encode(picture).decode(), "seconds": 4.5})
-    assert response.status_code == 200 and response.headers["content-type"] == "video/mp4"
+    assert response.status_code == 200 and response.headers["content-type"] == "video/webm"
     assert backend.calls[-1] == ("animate", picture, 4.5)
     jpeg = b"\xff\xd8\xff\xe0" + b"0" * 16
     assert client.post("/animate", json={"image": base64.b64encode(jpeg).decode(), "seconds": 1}).status_code == 200
@@ -596,8 +596,8 @@ def test_animation_provider_speaks_the_worker_contract():
     backend = FakeBackend()
     provider = LocalAnimationProvider(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(backend)))
     result = asyncio.run(provider.generate(png(32, 48), 2.25))
-    assert (result.mime, result.provider, result.model) == ("video/mp4", "local-animation", "liveportrait")
-    assert result.content == fake_mp4() and backend.calls[-1][2] == 2.25
+    assert (result.mime, result.provider, result.model) == ("video/webm", "local-animation", "liveportrait")
+    assert result.content == fake_webm() and backend.calls[-1][2] == 2.25
 
 
 def test_backend_animates_in_a_separate_process_after_unloading(tmp_path, monkeypatch, caplog):
@@ -612,7 +612,7 @@ def test_backend_animates_in_a_separate_process_after_unloading(tmp_path, monkey
         "job = json.load(sys.stdin)\n"
         f"pathlib.Path({str(tmp_path / 'seen.json')!r}).write_text(json.dumps(job))\n"
         "assert pathlib.Path(job['source']).read_bytes()[:4] == b'\\x89PNG'\n"
-        "(pathlib.Path(job['out']) / 'animation.mp4').write_bytes(b'video')\n"
+        "(pathlib.Path(job['out']) / 'animation.webm').write_bytes(b'video')\n"
         "if job['seconds'] > 9: print('Traceback' + chr(10) + 'RuntimeError: No face detected', file=sys.stderr); sys.exit(2)\n")
     command = [sys.executable, str(script)]
     assert backend.animate(png(32, 48), 3.5, command=command) == b"video"
@@ -624,13 +624,13 @@ def test_backend_animates_in_a_separate_process_after_unloading(tmp_path, monkey
 
 
 def test_animate_process_commands(tmp_path):
-    """Vidéo de conduite en aller-retour, répétée jusqu'à la durée ; sortie H.264 lisible par les navigateurs."""
+    """Vidéo de conduite en aller-retour, répétée jusqu'à la durée ; sortie WebM VP9 lisible par les navigateurs."""
     from gpu_worker import animate
     cycle, loop = animate.driving_commands(Path("/lp/d0.mp4"), 4.5, tmp_path)
     assert "reverse" in " ".join(cycle) and loop[loop.index("-stream_loop") + 1] == "-1"
     assert loop[loop.index("-t") + 1] == "4.500" and loop[-1] == str(tmp_path / "driving.mp4")
     final = animate.final_command(tmp_path / "x.mp4", 4.5, tmp_path / "animation.mp4")
-    assert {"yuv420p", "+faststart", "-an", "libx264"} <= set(final) and "720" in final[final.index("-vf") + 1]
+    assert {"yuv420p", "-an", "libvpx-vp9"} <= set(final) and "720" in final[final.index("-vf") + 1]
     (tmp_path / "s0--d0.mp4").write_bytes(b"v")
     (tmp_path / "s0--d0_concat.mp4").write_bytes(b"v")
     assert animate.animated(tmp_path).name == "s0--d0.mp4"

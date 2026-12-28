@@ -8,8 +8,9 @@ son propre environnement Python (`/opt/liveportrait-env`) : LivePortrait demande
 les voix et les images. Demi-précision : au banc, aussi bonne et un peu plus rapide (11,9 s de calcul par seconde de
 vidéo, 5 439 Mio).
 
-Entrée (JSON sur stdin) : `{"source", "seconds", "out"}`. Sortie dans `out` : `animation.mp4` (H.264, sans son,
-720 px de haut au plus, lecture progressive). Le portrait n'a pas de visage : code de sortie non nul.
+Entrée (JSON sur stdin) : `{"source", "seconds", "out"}`. Sortie dans `out` : `animation.webm` (VP9, sans son,
+720 px de haut au plus), le format que la TV lit déjà pour les effets visuels. Le portrait n'a pas de visage : code
+de sortie non nul.
 """
 from __future__ import annotations
 
@@ -50,11 +51,11 @@ def driving_commands(source: Path, seconds: float, out: Path) -> list[list[str]]
 
 
 def final_command(video: Path, seconds: float, target: Path) -> list[str]:
-    """H.264 yuv420p lisible par tout navigateur, dimensions paires, `moov` en tête pour démarrer tout de suite."""
+    """WebM VP9 lisible par les navigateurs de la TV (y compris Chromium sans H.264), dimensions paires."""
     scale = f"scale='trunc(iw*min(1,{MAX_HEIGHT}/ih)/2)*2':'trunc(ih*min(1,{MAX_HEIGHT}/ih)/2)*2'"
     return ["ffmpeg", "-v", "error", "-y", "-i", str(video), "-t", f"{seconds:.3f}", "-an", "-vf", scale,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            str(target)]
+            "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "36", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1",
+            "-pix_fmt", "yuv420p", str(target)]
 
 
 def animated(folder: Path) -> Path:
@@ -73,7 +74,7 @@ def run(job: dict) -> None:
     rendered = out / "liveportrait"
     subprocess.run([sys.executable, "inference.py", "-s", job["source"], "-d", str(out / "driving.mp4"),
                     "-o", str(rendered), "--flag_use_half_precision"], cwd=HOME, check=True)
-    subprocess.run(final_command(animated(rendered), seconds, out / "animation.mp4"), check=True)
+    subprocess.run(final_command(animated(rendered), seconds, out / "animation.webm"), check=True)
 
 
 def main() -> int:

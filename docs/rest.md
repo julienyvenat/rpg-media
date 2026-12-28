@@ -118,7 +118,7 @@ sans préfixe) désignent une image et un audio de préparation de cet univers (
 de plus de 60 s donne `animation_too_long`. Réponse 202, job `animation` (dernière priorité, jamais pendant une partie,
 PC éteint : il attend en file). Le contenu du portrait et de l'audio entre dans l'empreinte : la même paire rend le même
 job, un portrait ou une réplique refaits en donnent un nouveau. Le job fait donne un asset de préparation `animation`
-(`video/mp4`, coût nul, `generation_parameters.animation_of = {portrait, voice}` en `media:asset/…`,
+(`video/webm`, coût nul, `generation_parameters.animation_of = {portrait, voice}` en `media:asset/…`,
 `duration_seconds`), lisible par la préparation seulement, jamais par une campagne. Voir
 [GPU local](local-gpu.md#portrait-animé-dune-réplique-cdc-identité-des-pnj-v12-id-14).
 

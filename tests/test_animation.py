@@ -18,7 +18,7 @@ from rpg_media.config import Settings
 from rpg_media.core.jobs import Generation, JobError, JobQueue
 from rpg_media.core.models import Job
 from rpg_media.core.storage import AssetStore
-from rpg_media.providers.animation import FakeAnimationProvider, fake_mp4
+from rpg_media.providers.animation import FakeAnimationProvider, fake_webm
 from rpg_media.providers.images import FakeImageProvider
 from rpg_media.providers.local_gpu import LocalAnimationProvider
 from rpg_media.providers.speech import FakeSpeechProvider
@@ -38,7 +38,7 @@ def codex():
 
 
 class Gpu:
-    """Serveur GPU simulé : /health, puis /animate rend une vidéo MP4."""
+    """Serveur GPU simulé : /health, puis /animate rend une vidéo WebM."""
     def __init__(self, up=True, video=None):
         self.up, self.video, self.calls = up, video, []
 
@@ -48,7 +48,7 @@ class Gpu:
         if request.url.path == "/health":
             return httpx.Response(200, json={"status": "ok"})
         self.calls.append(json.loads(request.content))
-        return httpx.Response(200, content=self.video or fake_mp4(), headers={"content-type": "video/mp4"})
+        return httpx.Response(200, content=self.video or fake_webm(), headers={"content-type": "video/webm"})
 
     def provider(self):
         return LocalAnimationProvider(url="http://gpu:8090", transport=httpx.MockTransport(self))
@@ -100,7 +100,7 @@ def test_a_line_gets_its_talking_portrait_after_the_batch(setup):
     done = job_of(queue, job)
     assert done.status == "done", done.error_code
     asset = queue.store.get(done.asset_ids[0].removeprefix("asset/"), codex())
-    assert (asset.type, asset.mime, asset.universe_ref, asset.campaign_ref) == ("animation", "video/mp4", UNIVERSE, None)
+    assert (asset.type, asset.mime, asset.universe_ref, asset.campaign_ref) == ("animation", "video/webm", UNIVERSE, None)
     assert (asset.provider, asset.model, asset.cost_amount) == ("local-animation", "liveportrait", 0)
     assert asset.provenance["license"] == "MIT"
     parameters = asset.generation_parameters
@@ -111,7 +111,7 @@ def test_a_line_gets_its_talking_portrait_after_the_batch(setup):
     assert 0 < seconds < 5
     # Le serveur reçoit le portrait et la durée de la réplique, jamais son texte ni son audio.
     assert gpu.calls == [{"image": base64.b64encode(png()).decode(), "seconds": seconds}]
-    assert queue.store.blob_path(asset).read_bytes()[4:8] == b"ftyp"
+    assert queue.store.blob_path(asset).read_bytes()[:4] == b"\x1a\x45\xdf\xa3"
     # Même portrait, même réplique : même job, rien n'est refait.
     assert run(queue.submit(animation(portrait, voice), codex())).id == job.id
 
@@ -199,7 +199,7 @@ def test_rest_animation_of_a_creator_portrait(rest):
     ident = job["asset_ids"][0].removeprefix("asset/")
     assert client.get(f"/api/v1/assets/{ident}", headers=auth).json()["type"] == "animation"
     video = client.get(f"/api/v1/assets/{ident}/file", headers=auth)
-    assert video.status_code == 200 and video.headers["content-type"] == "video/mp4"
+    assert video.status_code == 200 and video.headers["content-type"] == "video/webm"
     # Un service de campagne (la table) ne lit pas un média de préparation : il passe par le codex.
     table = service(key, "service/table", ["media:read"])
     assert client.get(f"/api/v1/assets/{ident}", headers=table).status_code == 404

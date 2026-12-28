@@ -182,7 +182,7 @@ def gpu_memory() -> tuple[int | None, int | None]:
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes, walls()
     returning raw line segments of a map image, cutout() returning a transparent PNG, music() returning a WAV loop
-    with its measures, animate() returning an MP4 of the talking portrait, decode() returning audio samples and their duration and transcribe() returning text (blocking).
+    with its measures, animate() returning a WebM of the talking portrait, decode() returning audio samples and their duration and transcribe() returning text (blocking).
     An optional warm() loads Whisper at startup, behind any request already waiting."""
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
     lock = PriorityLock()
@@ -319,7 +319,7 @@ def create_app(backend) -> FastAPI:
             video = await exclusive(backend.animate, picture, body.seconds)
         finally:
             rewarm()
-        return Response(video, media_type="video/mp4")
+        return Response(video, media_type="video/webm")
 
     @app.post("/transcribe")
     async def transcribe(body: TranscribeBody):

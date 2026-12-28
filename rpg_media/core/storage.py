@@ -17,7 +17,7 @@ from rpg_media.config import Settings
 from .models import Asset
 
 TYPES = {"portrait", "scene", "battlemap", "cover", "map", "voice", "music", "animation"}
-EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav", "video/mp4":"mp4"}
+EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav", "video/webm":"webm"}
 
 
 def may_read(asset: Asset, principal: dict) -> bool:
@@ -76,7 +76,7 @@ class AssetStore:
         if metadata["type"] in ("voice", "music") and not mime.startswith("audio/"):
             raise ValueError("Invalid asset format")
         # Portrait animé (ID-14) : seul type vidéo.
-        if (metadata["type"] == "animation") != (mime == "video/mp4"):
+        if (metadata["type"] == "animation") != (mime == "video/webm"):
             raise ValueError("Invalid asset format")
         if metadata["type"] not in ("voice", "music", "animation") and not mime.startswith("image/"):
             raise ValueError("Invalid asset format")
@@ -89,7 +89,7 @@ class AssetStore:
                     picture.verify()
             except Exception:
                 raise ValueError("Invalid image") from None
-        elif mime == "video/mp4" and not (len(content) >= 12 and content[4:8] == b"ftyp"):
+        elif mime == "video/webm" and not content.startswith(b"\x1a\x45\xdf\xa3"):
             raise ValueError("Invalid video")
         elif mime == "audio/wav" and not (content.startswith(b"RIFF") and content[8:12] == b"WAVE"):
             raise ValueError("Invalid audio")
