@@ -23,10 +23,13 @@ RUN pip3 install antlr4-python3-runtime==4.9.3 argbind==0.3.9 randomname==0.2.1
 RUN pip3 install --only-binary=:all: -c /worker/constraints.txt -r /worker/requirements.txt
 # Fish Speech S1-mini (clonage des répliques) : code figé au commit du banc d'identité du 26/12, sans ses dépendances
 # (ni interface web, ni entraînement, ni pyaudio qui se compile). Poids CC-BY-NC-SA 4.0 : usage privé seulement.
+# Posé sur le chemin du Python des voix par un .pth, comme le ferait `pip install -e` : le pip 22.0 d'Ubuntu 22.04 refuse
+# l'installation éditable de son pyproject, et fish_speech veut son dossier source (pyrootutils cherche .project-root).
 ARG FISH_COMMIT=d3df50503b36314a964f66cac1af1e19e95bcfa3
 RUN git clone -q https://github.com/fishaudio/fish-speech /opt/fish-speech \
     && git -C /opt/fish-speech checkout -q $FISH_COMMIT \
-    && pip3 install --no-deps -e /opt/fish-speech
+    && echo /opt/fish-speech > "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/fish-speech.pth" \
+    && python3 -c "import fish_speech.inference_engine"
 
 # Musique générée (CDC Musique générée en local, lot 1) : ACE-Step 1.5 demande Python 3.11 ou plus et d'autres versions
 # de transformers et diffusers que les voix. Il tourne dans un processus à part (gpu_worker/music.py), avec son propre
