@@ -111,6 +111,17 @@ ou de campagne 404. Le créateur remplace
 le jeton par son propre fichier avec `POST /api/v1/preparation-assets`. Voir
 [GPU local](local-gpu.md#jeton-détouré-dun-portrait-cdc-identité-des-pnj-id-12).
 
+Portrait animé d'une réplique (CDC identité des PNJ v1.2, ID-14) : `POST /api/v1/animations`, réservé à l'autorité de
+préparation (`media:generate` + `media:prepare`, hors campagne, `universe_ref` obligatoire ; sinon `forbidden`), corps
+`{"animation": {"portrait_asset_id", "voice_asset_id"}, "provider": "default", "universe_ref"}`. Les deux ids (UUID
+sans préfixe) désignent une image et un audio de préparation de cet univers (sinon `reference_not_found`) ; une réplique
+de plus de 60 s donne `animation_too_long`. Réponse 202, job `animation` (dernière priorité, jamais pendant une partie,
+PC éteint : il attend en file). Le contenu du portrait et de l'audio entre dans l'empreinte : la même paire rend le même
+job, un portrait ou une réplique refaits en donnent un nouveau. Le job fait donne un asset de préparation `animation`
+(`video/mp4`, coût nul, `generation_parameters.animation_of = {portrait, voice}` en `media:asset/…`,
+`duration_seconds`), lisible par la préparation seulement, jamais par une campagne. Voir
+[GPU local](local-gpu.md#portrait-animé-dune-réplique-cdc-identité-des-pnj-v12-id-14).
+
 ## Exécution et configuration
 
 Le lifespan démarre un worker exclusif et le ferme proprement. Budget global

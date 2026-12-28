@@ -82,6 +82,13 @@ class MusicBody(BaseModel):
         return self
 
 
+class AnimateBody(BaseModel):
+    """Portrait PNG ou JPEG à animer pendant la durée d'une réplique (CDC identité des PNJ ID-14)."""
+    model_config = ConfigDict(extra="forbid")
+    image: str = Field(min_length=4, max_length=MAX_MAP_BYTES * 4 // 3 + 4)
+    seconds: float = Field(gt=0, le=60)
+
+
 class TranscribeBody(BaseModel):
     """Phrase dictée (WebM/Opus, Ogg, MP4/AAC ou WAV, déjà vérifiée par rpg-media) ; `vocabulary` ne contient que les
     noms connus du joueur (SV-8) ; `budget_s` est le temps laissé au serveur pour répondre : au-delà, « saturated »
@@ -175,7 +182,7 @@ def gpu_memory() -> tuple[int | None, int | None]:
 def create_app(backend) -> FastAPI:
     """`backend` provides models(), design(), clone() returning WAV bytes, image() returning PNG bytes, walls()
     returning raw line segments of a map image, cutout() returning a transparent PNG, music() returning a WAV loop
-    with its measures, decode() returning audio samples and their duration and transcribe() returning text (blocking).
+    with its measures, animate() returning an MP4 of the talking portrait, decode() returning audio samples and their duration and transcribe() returning text (blocking).
     An optional warm() loads Whisper at startup, behind any request already waiting."""
     # Taken inside the worker thread: a cancelled request (client gone) keeps the card until its generation ends.
     lock = PriorityLock()
@@ -297,6 +304,22 @@ def create_app(backend) -> FastAPI:
             ("Seconds", "duration_s"), ("Start", "start_s"), ("Cut", "cut_s"), ("Jump-Db", "jump_db"),
             ("Similarity", "similarity"))})
         return Response(audio, media_type="audio/wav", headers=headers)
+
+    @app.post("/animate")
+    async def animate(body: AnimateBody):
+        try:
+            picture = base64.b64decode(body.image, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "invalid_image") from None
+        if not picture.startswith((b"\x89PNG", b"\xff\xd8\xff")) or len(picture) > MAX_MAP_BYTES:
+            raise HTTPException(422, "invalid_image")
+        try:
+            # Même file que la voix et l'image : le moteur décharge leur modèle, puis LivePortrait tourne dans un
+            # autre processus, qui rend la carte en se terminant.
+            video = await exclusive(backend.animate, picture, body.seconds)
+        finally:
+            rewarm()
+        return Response(video, media_type="video/mp4")
 
     @app.post("/transcribe")
     async def transcribe(body: TranscribeBody):

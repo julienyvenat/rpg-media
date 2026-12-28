@@ -1,0 +1,5 @@
+# Empêche pip de remplacer le torch cu126 installé avant (compatible Pascal).
+torch==2.7.1
+torchvision==0.22.1
+# onnx 1.16.1 est construit contre protobuf 3 et 4.
+protobuf<5

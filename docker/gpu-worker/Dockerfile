@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # CT2_CUDA_ALLOCATOR : même allocateur que le banc de cohabitation du 26/12, où Whisper int8 tenait à côté de SD 1.5.
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-pip git sox libsox-fmt-all libsndfile1 ffmpeg \
+    && apt-get install -y --no-install-recommends python3 python3-pip git sox libsox-fmt-all libsndfile1 ffmpeg libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt constraints.txt /worker/
@@ -44,6 +44,21 @@ RUN git clone -q https://github.com/ace-step/ACE-Step-1.5 /opt/ace-step \
     && git -C /opt/ace-step checkout -q $ACESTEP_COMMIT \
     && uv pip install --python /opt/music/bin/python --no-deps -e /opt/ace-step \
        -e /opt/ace-step/acestep/third_parts/nano-vllm
+
+# Portrait animé (CDC identité des PNJ v1.2, ID-14) : LivePortrait tourne lui aussi dans un processus à part
+# (gpu_worker/animate.py), avec son Python 3.12 et les dépendances de l'image du banc d'identité (rpg-platform
+# bench/gpu/Dockerfile.liveportrait) ; ses poids (~500 Mo) vont dans le volume du cache, par un lien.
+RUN uv venv --python 3.12 /opt/liveportrait-env \
+    && uv pip install --python /opt/liveportrait-env/bin/python --index-url https://download.pytorch.org/whl/cu126 \
+       torch==2.7.1 torchvision==0.22.1
+COPY requirements-liveportrait.txt constraints-liveportrait.txt /worker/
+RUN uv pip install --python /opt/liveportrait-env/bin/python --only-binary :all: -c /worker/constraints-liveportrait.txt \
+    -r /worker/requirements-liveportrait.txt
+ARG LIVEPORTRAIT_COMMIT=9b294b3d0536135442ea73cb01e6cb3ca7029dd3
+RUN git clone -q https://github.com/KwaiVGI/LivePortrait /opt/liveportrait \
+    && git -C /opt/liveportrait checkout -q $LIVEPORTRAIT_COMMIT \
+    && rm -rf /opt/liveportrait/pretrained_weights \
+    && ln -s /cache/liveportrait /opt/liveportrait/pretrained_weights
 
 COPY gpu_worker /worker/gpu_worker
 WORKDIR /worker

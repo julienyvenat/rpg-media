@@ -12,7 +12,8 @@ import httpx
 import pytest
 
 from rpg_media.providers.images import ImageRequest, ProviderError
-from rpg_media.providers.local_gpu import LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
+from rpg_media.providers.animation import fake_mp4
+from rpg_media.providers.local_gpu import LocalAnimationProvider, LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
 from rpg_media.providers.music import MusicRequest
 from rpg_media.providers.speech import SpeechRequest
 from .test_local_gpu import png
@@ -30,7 +31,7 @@ class FakeBackend:
 
     def models(self):
         return {"design": "fake-design", "clone": "fake-clone", "image": "fake-image", "walls": "fake-walls",
-                "cutout": "fake-cutout", "music": "fake-music", "loaded": None}
+                "cutout": "fake-cutout", "music": "fake-music", "animation": "fake-animation", "loaded": None}
 
     def work(self, *call):
         with self.guard:
@@ -62,6 +63,10 @@ class FakeBackend:
     def cutout(self, picture):
         self.work("cutout", picture)
         return cutout_png(picture)
+
+    def animate(self, picture, seconds):
+        self.work("animate", picture, seconds)
+        return fake_mp4()
 
     def music(self, prompt, bpm, seed, lyrics=None, vocal_language=None):
         if lyrics is not None:
@@ -565,3 +570,67 @@ def test_music_process_tries_another_seed_before_giving_up(tmp_path):
     calls.clear()
     assert music.run({"prompt": "p", "seeds": [1, 3], "out": str(tmp_path)}, engine=(lambda: "m", generate)) == {
         "error": "loop_not_found"} and calls == [1, 3]
+
+
+def test_worker_animate_route():
+    """ID-14 : POST /animate rend le MP4 du portrait qui parle, dans la même file que la voix et l'image."""
+    backend = FakeBackend()
+    client = TestClient(create_app(backend))
+    picture = png(64, 96)
+    response = client.post("/animate", json={"image": base64.b64encode(picture).decode(), "seconds": 4.5})
+    assert response.status_code == 200 and response.headers["content-type"] == "video/mp4"
+    assert backend.calls[-1] == ("animate", picture, 4.5)
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 16
+    assert client.post("/animate", json={"image": base64.b64encode(jpeg).decode(), "seconds": 1}).status_code == 200
+    for body in ({"image": base64.b64encode(picture).decode(), "seconds": 0},
+                 {"image": base64.b64encode(picture).decode(), "seconds": 61},
+                 {"image": base64.b64encode(b"GIF89a....").decode(), "seconds": 2},
+                 {"image": "%%%", "seconds": 2}):
+        assert client.post("/animate", json=body).status_code == 422, body
+    failing = TestClient(create_app(FakeBackend(fail=True)))
+    error = failing.post("/animate", json={"image": base64.b64encode(picture).decode(), "seconds": 2})
+    assert error.status_code == 500 and "SECRET" not in error.text
+
+
+def test_animation_provider_speaks_the_worker_contract():
+    backend = FakeBackend()
+    provider = LocalAnimationProvider(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(backend)))
+    result = asyncio.run(provider.generate(png(32, 48), 2.25))
+    assert (result.mime, result.provider, result.model) == ("video/mp4", "local-animation", "liveportrait")
+    assert result.content == fake_mp4() and backend.calls[-1][2] == 2.25
+
+
+def test_backend_animates_in_a_separate_process_after_unloading(tmp_path, monkeypatch, caplog):
+    """LivePortrait tourne dans son propre processus, la voix déchargée ; seul le nom de l'exception est journalisé."""
+    card = Card()
+    monkeypatch.setitem(sys.modules, "torch", card)
+    backend = GpuBackend()
+    backend.kind, backend.model, backend.walls_model = "clone", object(), object()
+    script = tmp_path / "fake_animate.py"
+    script.write_text(
+        "import json, pathlib, shutil, sys\n"
+        "job = json.load(sys.stdin)\n"
+        f"pathlib.Path({str(tmp_path / 'seen.json')!r}).write_text(json.dumps(job))\n"
+        "assert pathlib.Path(job['source']).read_bytes()[:4] == b'\\x89PNG'\n"
+        "(pathlib.Path(job['out']) / 'animation.mp4').write_bytes(b'video')\n"
+        "if job['seconds'] > 9: print('Traceback' + chr(10) + 'RuntimeError: No face detected', file=sys.stderr); sys.exit(2)\n")
+    command = [sys.executable, str(script)]
+    assert backend.animate(png(32, 48), 3.5, command=command) == b"video"
+    assert (backend.kind, backend.model, backend.walls_model) == (None, None, None) and card.emptied == 1
+    assert json.loads((tmp_path / "seen.json").read_text())["seconds"] == 3.5
+    with pytest.raises(RuntimeError):
+        backend.animate(png(32, 48), 10, command=command)
+    assert "animation process failed (code 2, RuntimeError)" in caplog.text and "face" not in caplog.text
+
+
+def test_animate_process_commands(tmp_path):
+    """Vidéo de conduite en aller-retour, répétée jusqu'à la durée ; sortie H.264 lisible par les navigateurs."""
+    from gpu_worker import animate
+    cycle, loop = animate.driving_commands(Path("/lp/d0.mp4"), 4.5, tmp_path)
+    assert "reverse" in " ".join(cycle) and loop[loop.index("-stream_loop") + 1] == "-1"
+    assert loop[loop.index("-t") + 1] == "4.500" and loop[-1] == str(tmp_path / "driving.mp4")
+    final = animate.final_command(tmp_path / "x.mp4", 4.5, tmp_path / "animation.mp4")
+    assert {"yuv420p", "+faststart", "-an", "libx264"} <= set(final) and "720" in final[final.index("-vf") + 1]
+    (tmp_path / "s0--d0.mp4").write_bytes(b"v")
+    (tmp_path / "s0--d0_concat.mp4").write_bytes(b"v")
+    assert animate.animated(tmp_path).name == "s0--d0.mp4"
