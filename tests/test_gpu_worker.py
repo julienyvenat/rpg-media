@@ -170,7 +170,7 @@ def test_rpg_media_providers_speak_the_worker_contract():
         asyncio.run(failing.generate(ImageRequest(type="portrait", prompt="x", width=1024, height=1024)))
 
 
-def fish_modules(monkeypatch, events):
+def fish_modules(monkeypatch, events, init_fails=False, codec_fails=False):
     """Fish Speech et torch simulés : chargement, requêtes reçues par le moteur, arrêt du fil du modèle de langue."""
     import queue as queues
     import types
@@ -186,14 +186,24 @@ def fish_modules(monkeypatch, events):
 
     def launch(checkpoint_path, device, precision, compile):
         events.append(("llama", checkpoint_path, device, precision, compile))
-        requests = queues.Queue()
+        requests, ready = queues.Queue(), threading.Event()
 
         def worker():  # même nom de fonction que dans Fish Speech : le moteur reconnaît son fil ainsi
+            if init_fails:
+                raise MemoryError("CUDA out of memory")  # comme Fish Speech : l'attente du chargement ne finit jamais
+            ready.set()
             while requests.get() is not None:
                 pass
             events.append(("llama-stopped",))
         threading.Thread(target=worker, daemon=True).start()
+        ready.wait()
         return requests
+
+    def codec(config_name, checkpoint_path, device):
+        events.append(("codec", config_name, checkpoint_path))
+        if codec_fails:
+            raise RuntimeError("codec")
+        return "codec"
 
     def module(**names):
         return types.SimpleNamespace(**names)
@@ -201,9 +211,7 @@ def fish_modules(monkeypatch, events):
     monkeypatch.setitem(sys.modules, "torch", module(cuda=module(empty_cache=lambda: None), float32="fp32"))
     monkeypatch.setitem(sys.modules, "fish_speech", module())
     monkeypatch.setitem(sys.modules, "fish_speech.inference_engine", module(TTSInferenceEngine=Engine))
-    monkeypatch.setitem(sys.modules, "fish_speech.models.dac.inference", module(
-        load_model=lambda config_name, checkpoint_path, device: events.append(("codec", config_name, checkpoint_path))
-        or "codec"))
+    monkeypatch.setitem(sys.modules, "fish_speech.models.dac.inference", module(load_model=codec))
     monkeypatch.setitem(sys.modules, "fish_speech.models.text2semantic.inference",
                         module(launch_thread_safe_queue=launch))
     monkeypatch.setitem(sys.modules, "fish_speech.utils.schema", module(
@@ -217,7 +225,7 @@ def test_backend_clones_with_fish_speech_fp32_and_its_emotion_markers(tmp_path, 
     import gpu_worker.backend as backend_module
     events = []
     fish_modules(monkeypatch, events)
-    for name in ("model.pth", "codec.pth"):
+    for name in backend_module.FISH_FILES:
         (tmp_path / name).write_bytes(b"x")
     monkeypatch.setattr(backend_module, "FISH_PATH", str(tmp_path))
     backend = GpuBackend()
@@ -236,6 +244,25 @@ def test_backend_clones_with_fish_speech_fp32_and_its_emotion_markers(tmp_path, 
     assert events[-1] == ("llama-stopped",) and backend.kind is None
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # le fil simulé meurt exprès
+@pytest.mark.parametrize("failure", ["init_fails", "codec_fails"])
+def test_a_failed_fish_load_never_holds_the_card(tmp_path, monkeypatch, failure):
+    """Modèle de langue qui ne se charge pas (Fish Speech attendrait sans fin) ou codec en échec : la réplique échoue,
+    le fil du modèle de langue est arrêté, la carte reste libre pour la demande suivante."""
+    import gpu_worker.backend as backend_module
+    events = []
+    fish_modules(monkeypatch, events, **{failure: True})
+    for name in backend_module.FISH_FILES:
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setattr(backend_module, "FISH_PATH", str(tmp_path))
+    started = time.monotonic()
+    with pytest.raises(RuntimeError):
+        GpuBackend().clone("Dehors !", "fr", b"RIFF-ref", "Bonjour.", 7)
+    assert time.monotonic() - started < 5
+    if failure == "codec_fails":
+        assert events[-1] == ("llama-stopped",)
+
+
 def test_fish_weights_come_from_the_bench_cache_or_the_gated_repository(tmp_path, monkeypatch):
     import types
     import gpu_worker.backend as backend_module
@@ -247,7 +274,7 @@ def test_fish_weights_come_from_the_bench_cache_or_the_gated_repository(tmp_path
     assert backend_module.fish_weights() == str(tmp_path / "cache" / "fish") and calls == [
         ("fishaudio/s1-mini", backend_module.FISH_REVISION, str(tmp_path / "cache" / "fish"))]
     (tmp_path / "banc").mkdir()
-    for name in ("model.pth", "codec.pth"):
+    for name in backend_module.FISH_FILES:
         (tmp_path / "banc" / name).write_bytes(b"x")
     assert backend_module.fish_weights() == str(tmp_path / "banc") and len(calls) == 1
 

@@ -19,6 +19,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 
 from .app import LoopNotFound
 
@@ -41,6 +42,9 @@ FISH_REVISION = "f4b445029346701e082b60bb63fcc2d1bb17a0e2"  # même révision qu
 # Le dépôt des poids est « gated » : ils sont lus dans le cache du banc d'identité (monté en lecture seule par
 # compose.gpu.yaml), sinon téléchargés avec HF_TOKEN dans le cache du serveur.
 FISH_PATH = os.environ.get("GPU_FISH_PATH", "/bench-cache/identite/fish")
+FISH_FILES = ("model.pth", "codec.pth", "config.json", "tokenizer.tiktoken", "special_tokens.json")
+# Chargement du modèle de langue : 125 s au banc. Fish Speech attend son fil sans fin si le chargement échoue.
+FISH_LOAD_TIMEOUT = float(os.environ.get("GPU_FISH_LOAD_TIMEOUT", "900"))
 CACHE = "/cache"
 # Marqueurs d'émotion de Fish Speech pour les répliques fétiches (CDC §4 : peur, colère, menace), ceux du banc.
 EMOTION_MARKERS = {"fear": "(scared)", "anger": "(angry)", "threat": "(scornful)"}
@@ -277,7 +281,7 @@ class GpuBackend:
 
 def fish_weights():
     """Dossier des poids de Fish Speech : celui du banc s'il est complet, sinon un téléchargement (HF_TOKEN requis)."""
-    if all((Path(FISH_PATH) / name).is_file() for name in ("model.pth", "codec.pth")):
+    if all((Path(FISH_PATH) / name).is_file() for name in FISH_FILES):
         return FISH_PATH
     from huggingface_hub import snapshot_download
 
@@ -294,12 +298,36 @@ def load_fish(precision):
     logger.disable("fish_speech")  # il journalise le texte de chaque réplique, qui peut être « MJ seul »
     path = fish_weights()
     before = set(threading.enumerate())
-    queue = launch_thread_safe_queue(checkpoint_path=path, device="cuda", precision=precision, compile=False)
+    launched = []
+    # Lancé à part et surveillé : si le modèle ne se charge pas (mémoire pleine…), Fish Speech attendrait son fil sans
+    # fin et la carte resterait prise, transcription comprise.
+    launcher = threading.Thread(target=lambda: launched.append(launch_thread_safe_queue(
+        checkpoint_path=path, device="cuda", precision=precision, compile=False)), daemon=True)
+    launcher.start()
+    deadline = time.monotonic() + FISH_LOAD_TIMEOUT
+    while launcher.is_alive():
+        launcher.join(0.5)
+        # Fish Speech démarre son fil tout de suite : la demi-seconde passée, plus de fil vivant veut dire un échec.
+        if launcher.is_alive() and (not worker_threads(before) or time.monotonic() > deadline):
+            raise RuntimeError("fish speech language model did not load")
+    if not launched:
+        raise RuntimeError("fish speech language model did not load")
+    queue = launched[0]
     # Le fil du modèle de langue (fonction `worker` de Fish Speech), à attendre quand on rend la carte.
-    [thread] = [t for t in threading.enumerate() if t not in before and t.name.endswith("(worker)")]
-    decoder = load_model(config_name="modded_dac_vq", checkpoint_path=str(Path(path) / "codec.pth"), device="cuda")
-    engine = TTSInferenceEngine(llama_queue=queue, decoder_model=decoder, precision=precision, compile=False)
+    thread = next(iter(worker_threads(before)), None)
+    try:
+        decoder = load_model(config_name="modded_dac_vq", checkpoint_path=str(Path(path) / "codec.pth"), device="cuda")
+        engine = TTSInferenceEngine(llama_queue=queue, decoder_model=decoder, precision=precision, compile=False)
+    except BaseException:
+        queue.put(None)  # sinon le modèle de langue resterait sur la carte, sans personne pour l'arrêter
+        if thread is not None:
+            thread.join(timeout=30)
+        raise
     return {"tts": engine, "queue": queue, "thread": thread}
+
+
+def worker_threads(before):
+    return [t for t in threading.enumerate() if t not in before and t.name.endswith("(worker)")]
 
 
 def exception_name(stderr):

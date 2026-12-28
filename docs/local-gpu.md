@@ -26,7 +26,8 @@ Configuration de rpg-media :
 ## Demandes
 
 `speech` accepte cinq champs optionnels, absents de l'empreinte quand ils ne sont pas remplis
-(les empreintes des jobs existants ne changent pas) :
+(absents, ils ne changent pas l'empreinte ; le nom du modèle, lui, y entre : passer à Fish Speech a changé toutes
+les empreintes `local-speech`) :
 
 - `voice_design` : description de la voix (1 000 caractères au plus). Le texte est l'extrait de 10 à 30 s
   qui deviendra la voix de référence ; il n'est jamais découpé (`speech_too_long` au-delà de 1 000 caractères).
@@ -109,6 +110,8 @@ Sous Linux : `docker compose -f compose.gpu.yaml up -d --build`. Les modèles (~
 - **Carte** : en fp32, Fish Speech prend presque toute la carte (8 032 Mio au pic sur 8 192). Il tourne seul : charger
   la voix décharge Whisper et le modèle d'images, une transcription décharge la voix (la saisie vocale passe toujours
   avant). Les répliques se génèrent donc la nuit, hors séance.
+- **Chargement surveillé** : si le modèle de langue ne se charge pas en `GPU_FISH_LOAD_TIMEOUT` secondes (900 par
+  défaut) ou si son fil s'arrête, la réplique échoue (`generation_failed`) au lieu de bloquer la carte.
 - **Journaux** : Fish Speech écrit le texte de chaque réplique dans ses journaux ; le serveur les coupe (une réplique peut
   être « MJ seul »).
 
