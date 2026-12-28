@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import httpx
 
+from .animation import AnimationProvider, AnimationResult, validate_video
 from .images import ImageProvider, ImageResult, ProviderError, finish_image
 from .music import MusicProvider, MusicResult
 from .piper_speech import piper_url
@@ -158,6 +159,22 @@ class LocalMusicProvider(LocalGpu, MusicProvider):
         if request.song:
             return MusicResult(data, "audio/wav", self.name, self.model, used, song=measures)
         return MusicResult(data, "audio/wav", self.name, self.model, used, measures)
+
+
+class LocalAnimationProvider(LocalGpu, AnimationProvider):
+    """Portrait qui parle (LivePortrait, MIT, banc du 26/12), pendant la durée d'une réplique ; MP4 H.264 sans son.
+
+    Le serveur décharge la voix ou l'image, puis anime le portrait dans un processus à part (comme la musique) d'après
+    une vidéo de conduite livrée avec LivePortrait, à la durée demandée. Pas de repli : le portrait reste fixe."""
+    name = "local-animation"
+    model = "liveportrait"
+    source = "LivePortrait (généré sur le PC de calcul local)"
+    license = "MIT"
+
+    async def generate(self, portrait, seconds):
+        data = await self.post("/animate", {"image": base64.b64encode(portrait).decode(), "seconds": seconds})
+        validate_video(data, "video/mp4")
+        return AnimationResult(data, "video/mp4", self.name, self.model)
 
 
 class LocalWallDetector(LocalGpu):

@@ -23,6 +23,7 @@ from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.styles import FORMATS
 from rpg_media.providers.images import ImageRequest
 from rpg_media.providers.speech import SpeechRequest
+from rpg_media.providers.animation import AnimationRequest
 from rpg_media.providers.music import MusicRequest
 from rpg_media.providers.sound_banks import SoundRequest
 from .views import AssetPage, JobView, StylePage
@@ -46,6 +47,16 @@ class SoundGeneration(Generation):
     image: None = None
     speech: None = None
     # "default": the configured sound banks (operator catalog, then Freesound).
+    provider: str = Field(default="default",min_length=1,max_length=100)
+
+
+class AnimationGeneration(Generation):
+    animation: AnimationRequest
+    image: None = None
+    speech: None = None
+    sound: None = None
+    music: None = None
+    # "default": le serveur GPU local (LivePortrait), seul fournisseur réel ; fake-animation pour les tests.
     provider: str = Field(default="default",min_length=1,max_length=100)
 
 
@@ -303,6 +314,13 @@ def register_routes(app, queue, store):
         response.headers['Cache-Control']='no-store'
         return job_view(job,queue)
 
+    @app.post('/api/v1/animations',status_code=202,response_model=JobView,response_model_exclude_unset=True)
+    async def animate(body:AnimationGeneration,response:Response,principal=Depends(generate_principal)):
+        job=await queue.submit(body,principal)
+        response.headers['Location']=f"/api/v1/jobs/{job.id.removeprefix('job/')}"
+        response.headers['Cache-Control']='no-store'
+        return job_view(job,queue)
+
     @app.get('/api/v1/jobs/{ident}',response_model=JobView,response_model_exclude_unset=True)
     async def job(ident:UUID,response:Response,wait_seconds:int=Query(default=0,ge=0,le=30),principal=Depends(read_principal)):
         result=await queue.wait(str(ident),principal,wait_seconds)
@@ -346,7 +364,7 @@ def register_routes(app, queue, store):
     @app.get('/api/v1/assets',response_model=AssetPage)
     async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
-               type:Literal['portrait','scene','battlemap','cover','map','voice','music']|None=None,
+               type:Literal['portrait','scene','battlemap','cover','map','voice','music','animation']|None=None,
                revealed:bool|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
