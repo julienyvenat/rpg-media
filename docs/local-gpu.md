@@ -1,14 +1,16 @@
 # Fournisseur local GPU (identité des PNJ, lot 1)
 
-CDC « Identité visuelle et sonore des PNJ » v1.0, exigences ID-6 et ID-7. Les modèles viennent du banc GTX 1080
-(`rpg-platform/docs/banc-gtx1080-2026-11-27.md`) : Qwen3-TTS 1.7B VoiceDesign et 1.7B Base pour les voix,
-Stable Diffusion 1.5 pour les portraits, tous en fp32.
+CDC « Identité visuelle et sonore des PNJ » v1.0, exigences ID-6 et ID-7. Les modèles viennent des bancs GTX 1080,
+tous en fp32 : Qwen3-TTS 1.7B VoiceDesign pour concevoir une voix et Stable Diffusion 1.5 pour les portraits
+(`rpg-platform/docs/banc-gtx1080-2026-11-27.md`), **Fish Speech S1-mini** pour cloner les répliques, avec un marqueur
+d'émotion (v1.2, `rpg-platform/docs/banc-identite-gtx1080-2026-12-26.md`, choisi à l'écoute le 28/12/2026 : le fp32
+sonne nettement mieux que le fp16). Il remplace Qwen3-TTS 1.7B Base, trop lent pour une nuit (RTF 11,75 contre 3,84).
 
 ## Deux fournisseurs, coût 0
 
 | Fournisseur | Modèle déclaré | Usage |
 |---|---|---|
-| `local-speech` | `qwen3-tts-1.7b` | Conception d'une voix à partir d'une description, ou clonage d'une voix de référence. WAV seulement. |
+| `local-speech` | `qwen3-tts-1.7b-fish-s1-mini` | Conception d'une voix à partir d'une description (Qwen3-TTS), ou clonage d'une voix de référence (Fish Speech). WAV seulement. |
 | `local-image` | `stable-diffusion-v1-5` | Portraits et autres images aux formats 1024×1024, 1536×1024 et 1024×1536. |
 
 Les deux déclarent une borne de coût nulle (EUR) : aucune réservation de budget, quotas habituels.
@@ -23,7 +25,7 @@ Configuration de rpg-media :
 
 ## Demandes
 
-`speech` accepte quatre champs optionnels, absents de l'empreinte quand ils ne sont pas remplis
+`speech` accepte cinq champs optionnels, absents de l'empreinte quand ils ne sont pas remplis
 (les empreintes des jobs existants ne changent pas) :
 
 - `voice_design` : description de la voix (1 000 caractères au plus). Le texte est l'extrait de 10 à 30 s
@@ -34,6 +36,9 @@ Configuration de rpg-media :
   (`reference_not_found` sinon). Le sha256 de la référence entre dans l'empreinte : remplacer la référence
   régénère les répliques.
 - `seed` : une graine différente donne une autre candidate (CDC : 3 à 5 voix ou portraits proposés).
+- `emotion` : `fear`, `anger` ou `threat`, avec une référence seulement. Les répliques fétiches de peur, de colère et de
+  menace sont dites avec le marqueur de Fish Speech `(scared)`, `(angry)` ou `(scornful)`, ceux du banc. Le marqueur
+  n'entre pas dans le texte de la réplique (sous-titres, journal) ; l'émotion entre dans l'empreinte.
 
 `image.seed` joue le même rôle pour les portraits. Seuls `local-speech` et `fake-speech` acceptent
 `voice_design` ou une référence (`unsupported_operation` sinon) ; `fake-speech` sert aux tests des autres services.
@@ -49,7 +54,7 @@ Le choix se fait à la soumission, après un contrôle `GET /health` (5 s au plu
 | Réplique avec référence | `local-speech` | voix générique, gratuite d'abord : `openrouter-speech` approuvé (MP3), sinon Piper (voix du narrateur, WAV), sinon `openai-speech` si l'opérateur a activé l'option payante (budget) ; sinon `provider_unavailable` et la table applique S-4 |
 | Voix sans description ni référence | inchangé : Piper, puis OpenRouter | inchangé |
 
-Une réplique produite en repli perd les champs de clonage (et le `model` local demandé), prend le format du
+Une réplique produite en repli perd les champs de clonage et l'émotion (et le `model` local demandé), prend le format du
 fournisseur de repli et garde sa propre empreinte : une nouvelle demande, une fois le PC rallumé, produit la
 version clonée. Le choix précède la recherche dans le cache : PC éteint, une réplique déjà clonée n'est pas
 retrouvée par une nouvelle soumission. Les appelants gardent donc l'`asset_id` obtenu (fiche PNJ du codex)
@@ -57,8 +62,8 @@ au lieu de resoumettre. Si le PC s'arrête pendant un job, le job échoue
 (`provider_unavailable`) ; la soumission suivante choisit le repli. L'image explicite `provider: "openrouter-image"`
 (défaut REST actuel) ne change pas : les appelants qui veulent le GPU local envoient `"default"` ou `"local-image"`.
 
-Ordres de grandeur sur la GTX 1080 : 15 s de voix conçue ≈ 1 min 50, réplique clonée de 6 s ≈ 34 s,
-portrait ≈ 20 s, plus le chargement quand le modèle change. Ce n'est pas du temps réel : les répliques
+Ordres de grandeur sur la GTX 1080 : 15 s de voix conçue ≈ 1 min 50, réplique clonée de 6 s ≈ 23 s (un univers
+type de 560 répliques ≈ 3 h 35), portrait ≈ 20 s, plus le chargement quand le modèle change (Fish Speech : ≈ 2 min). Ce n'est pas du temps réel : les répliques
 improvisées en session relèvent de S-4.
 
 ## Serveur GPU (`docker/gpu-worker`)
@@ -71,7 +76,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | Route | Corps | Réponse |
 |---|---|---|
 | `GET /health` | — | `{"status":"ok","busy":bool,"models":{...},"memory_used_bytes":int\|null,"memory_total_bytes":int\|null}` (mémoire de la carte via `torch.cuda.mem_get_info()`, `null` sans CUDA ; aucun modèle chargé) |
-| `POST /speech` | `{"mode":"design","text","lang","seed","voice_design"}` ou `{"mode":"clone","text","lang","seed","reference_audio" (WAV base64),"reference_text"}` | `audio/wav` |
+| `POST /speech` | `{"mode":"design","text","lang","seed","voice_design"}` ou `{"mode":"clone","text","lang","seed","reference_audio" (WAV base64),"reference_text","emotion"}` (`emotion` facultatif) | `audio/wav` |
 | `POST /image` | `{"prompt","width","height","seed"}` | `image/png` à la taille demandée |
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
@@ -89,6 +94,23 @@ powershell -ExecutionPolicy Bypass -File .\docker\gpu-worker\start-gpu-worker.ps
 
 Sous Linux : `docker compose -f compose.gpu.yaml up -d --build`. Les modèles (~20 Go) se téléchargent
 à la première génération de chaque type et restent dans le volume `hf-cache`.
+
+## Clonage des répliques : Fish Speech S1-mini (identité v1.2)
+
+- **Licence** : code Apache 2.0, poids **CC-BY-NC-SA 4.0** (non commercial, attribution, partage à l'identique des
+  modèles dérivés). Usage privé seulement ; à revoir si l'usage s'élargit ou devient commercial.
+- **Version** : code `fishaudio/fish-speech` au commit `d3df505`, poids `fishaudio/s1-mini` à la révision `f4b4450`,
+  ceux du banc. Ni compilation ni fp16 : sur Pascal, le fp16 ne va pas plus vite et l'écoute l'a jugé moins bon.
+- **Poids** : le dépôt Hugging Face est protégé (« gated »). Le serveur lit ceux que le banc d'identité a déjà
+  téléchargés, dans le volume `rpg-gpu-bench_hf-cache` du PC monté en lecture seule (`/bench-cache/identite/fish`,
+  `GPU_FISH_PATH`) : pas de jeton sur le serveur. Ce volume doit exister (`docker compose` refuse de démarrer sinon) :
+  sur un nouveau PC, lancer d'abord le banc d'identité, partie `voix`, ou créer le volume vide et démarrer avec
+  `HF_TOKEN` (jeton en lecture d'un compte qui a accepté les conditions) pour télécharger dans `hf-cache`.
+- **Carte** : en fp32, Fish Speech prend presque toute la carte (8 032 Mio au pic sur 8 192). Il tourne seul : charger
+  la voix décharge Whisper et le modèle d'images, une transcription décharge la voix (la saisie vocale passe toujours
+  avant). Les répliques se génèrent donc la nuit, hors séance.
+- **Journaux** : Fish Speech écrit le texte de chaque réplique dans ses journaux ; le serveur les coupe (une réplique peut
+  être « MJ seul »).
 
 ## Murs et portes proposés (CDC Murs, lot 2)
 
@@ -138,7 +160,8 @@ serveur et rechargé après chaque musique. Poids (~1,6 Go) téléchargés au pr
 
 - `tests/test_local_gpu.py` : fournisseurs, empreintes, cache, références, repli serveur arrêté (transport simulé).
 - `tests/test_gpu_worker.py` : serveur avec un moteur factice (validation, file unique, erreurs opaques, `/walls`,
-  tuiles) et contrat de bout en bout avec les fournisseurs de rpg-media.
+  tuiles), contrat de bout en bout avec les fournisseurs de rpg-media, Fish Speech simulé (marqueurs d'émotion, poids
+  du banc, fil du modèle arrêté au déchargement).
 - `tests/test_wall_detection.py` : tri des segments sur une carte de test (grille et fantômes écartés, portes trouvées),
   route déléguée au codex (droits, rien d'enregistré, PC absent, éteint ou occupé).
 - `tests/test_music.py`, `tests/test_music_loop.py` : musique générée ([music.md](music.md)).

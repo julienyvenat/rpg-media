@@ -18,11 +18,20 @@ services:
               count: all
               capabilities: [gpu]
     shm_size: 4gb
+    # Fish Speech : dépôt Hugging Face protégé. Sans le cache du banc ci-dessous, le jeton du shell sert au téléchargement.
+    environment:
+      - HF_TOKEN
     volumes:
       # Modèles Hugging Face conservés entre deux démarrages (même contenu que le banc, ~20 Go).
       - hf-cache:/cache
+      # Poids de Fish Speech déjà téléchargés par le banc d'identité (rpg-platform bench/gpu, projet rpg-gpu-bench),
+      # lus seulement : le serveur n'a pas besoin du jeton Hugging Face.
+      - bench-cache:/bench-cache:ro
     security_opt:
       - no-new-privileges:true
 
 volumes:
   hf-cache:
+  bench-cache:
+    external: true
+    name: rpg-gpu-bench_hf-cache

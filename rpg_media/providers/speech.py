@@ -51,6 +51,8 @@ class SpeechRequest(BaseModel):
     reference_asset_id: str | None = Field(default=None,pattern=r"^asset/[0-9a-f-]{36}$")
     reference_text: str | None = Field(default=None,min_length=1,max_length=2000)
     seed: int | None = Field(default=None,ge=0,le=2**31-1)
+    # Émotion d'une réplique fétiche (peur, colère, menace), dite par la voix clonée ; le repli générique l'ignore.
+    emotion: Literal["fear","anger","threat"] | None = None
 
     @model_validator(mode="after")
     def one_voice_source(self):
@@ -58,11 +60,13 @@ class SpeechRequest(BaseModel):
             raise ValueError("Voice design and reference are exclusive")
         if (self.reference_asset_id is None) != (self.reference_text is None):
             raise ValueError("Reference requires its transcription")
+        if self.emotion is not None and self.reference_asset_id is None:
+            raise ValueError("Emotion requires a reference voice")
         return self
 
     @model_serializer(mode="wrap")
     def omit_unused_identity(self, handler):
-        return omit_none(handler(self),("voice_design","reference_asset_id","reference_text","seed"))
+        return omit_none(handler(self),("voice_design","reference_asset_id","reference_text","seed","emotion"))
 
     @property
     def identity_voice(self):
