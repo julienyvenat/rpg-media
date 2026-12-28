@@ -12,7 +12,7 @@ import json
 import os
 import re
 import time
-from typing import Awaitable, Callable, Literal
+from typing import Any, Awaitable, Callable, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -556,7 +556,7 @@ class JobQueue:
         elif generation.animation is not None:
             if not isinstance(provider,AnimationProvider):
                 raise JobError("unsupported_operation")
-            requests=[generation.animation]
+            requests=[cast(Any,generation.animation)]
             content={"animation":self.animation_sources(generation.animation,principal,generation.universe_ref)}
             style=None
             kind="animation"

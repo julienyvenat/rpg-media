@@ -106,7 +106,7 @@ def job_view(job,queue):
             "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
             "provider":job.request['provider_name'],"model":job.request['model'],
             "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"},
-            "priority":"anticipated" if job.priority else "normal"}
+            "priority":"anticipated" if job.priority > 0 else "normal"}
     if job.request.get("regenerated_by"):
         result["regenerated_by"]=job.request["regenerated_by"]
     if job.request.get("personal_model_id"):

@@ -195,7 +195,7 @@ def test_rest_animation_of_a_creator_portrait(rest):
     assert response.status_code == 202, response.text
     run(client.app.state.queue.run_one())
     job = client.get(response.headers["location"], headers=auth).json()
-    assert job["status"] == "done", job
+    assert job["status"] == "done" and job["priority"] == "normal", job
     ident = job["asset_ids"][0].removeprefix("asset/")
     assert client.get(f"/api/v1/assets/{ident}", headers=auth).json()["type"] == "animation"
     video = client.get(f"/api/v1/assets/{ident}/file", headers=auth)

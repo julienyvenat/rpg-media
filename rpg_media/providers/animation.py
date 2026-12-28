@@ -50,7 +50,7 @@ class AnimationProvider:
     source = "animation"
     license = "unknown"
 
-    def validate_format(self, request: AnimationRequest):
+    def validate_format(self, request) -> None:
         return None
 
     def cost_upper_bound(self, request) -> Decimal:
