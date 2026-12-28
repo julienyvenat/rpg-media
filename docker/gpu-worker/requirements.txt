@@ -12,7 +12,7 @@ controlnet_aux==0.0.10
 rembg[cpu]==2.0.69
 # Clonage des répliques (identité v1.2, décision du 28/12) : Fish Speech, installé sans ses dépendances (Dockerfile) ;
 # celles de son inférence, mêmes versions que le banc d'identité (rpg-platform bench/gpu/requirements-fish.txt).
-transformers==4.57.3
+# transformers n'est pas repris : qwen-tts 0.1.1 (conception des voix) impose déjà la même version, 4.57.3.
 hydra-core==1.3.8
 lightning==2.6.6
 descript-audio-codec==1.0.0
