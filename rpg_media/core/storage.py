@@ -16,8 +16,8 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from rpg_media.config import Settings
 from .models import Asset
 
-TYPES = {"portrait", "scene", "battlemap", "cover", "map", "voice", "music"}
-EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav"}
+TYPES = {"portrait", "scene", "battlemap", "cover", "map", "voice", "music", "animation"}
+EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav", "video/webm":"webm"}
 
 
 def may_read(asset: Asset, principal: dict) -> bool:
@@ -75,7 +75,10 @@ class AssetStore:
             raise ValueError("Invalid asset")
         if metadata["type"] in ("voice", "music") and not mime.startswith("audio/"):
             raise ValueError("Invalid asset format")
-        if metadata["type"] not in ("voice", "music") and not mime.startswith("image/"):
+        # Portrait animé (ID-14) : seul type vidéo.
+        if (metadata["type"] == "animation") != (mime == "video/webm"):
+            raise ValueError("Invalid asset format")
+        if metadata["type"] not in ("voice", "music", "animation") and not mime.startswith("image/"):
             raise ValueError("Invalid asset format")
         if mime.startswith("image/"):
             try:
@@ -86,6 +89,8 @@ class AssetStore:
                     picture.verify()
             except Exception:
                 raise ValueError("Invalid image") from None
+        elif mime == "video/webm" and not content.startswith(b"\x1a\x45\xdf\xa3"):
+            raise ValueError("Invalid video")
         elif mime == "audio/wav" and not (content.startswith(b"RIFF") and content[8:12] == b"WAVE"):
             raise ValueError("Invalid audio")
         elif mime == "audio/mpeg" and not (content.startswith(b"ID3") or (len(content)>1 and content[0]==255 and content[1]&224==224)):

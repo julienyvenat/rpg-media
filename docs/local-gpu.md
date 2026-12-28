@@ -82,6 +82,7 @@ puis agrandies. Pas d'authentification : le port ne doit être joignable que dep
 | `POST /walls` | `{"image"}` (PNG base64, 16 Mio au plus) | `{"lines": [[x0, y0, x1, y1], …]}` en pixels de l'image |
 | `POST /cutout` | `{"image"}` (PNG base64, 16 Mio au plus) | `image/png` RGBA de même taille, fond transparent |
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
+| `POST /animate` | `{"image"` (PNG ou JPEG base64, 16 Mio au plus)`,"seconds"` (0 à 60)`}` | `video/webm` VP9 sans son, du portrait qui parle pendant `seconds` ; processus à part, voir plus bas |
 | `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","budget_s"}` | `{"text","model"}` ; 503 `saturated` si la phrase ne tient plus dans `budget_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
 
 Erreurs : 422 pour une demande invalide (`invalid_request`, sans recopier l'entrée), 500 `generation_failed` sans le
@@ -150,6 +151,31 @@ voir [REST](rest.md)). rpg-media envoie le portrait en PNG à `POST /cutout` ; l
 détourage à la fois, quelques secondes. Pas de repli distant ni payant : PC absent ou éteint, le portrait reste sans
 jeton (`cutout_unavailable`) ; serveur d'avant ce lot (`/health` sans modèle `cutout`), `cutout_outdated`, reconstruire
 l'image.
+
+## Portrait animé d'une réplique (CDC identité des PNJ v1.2, ID-14)
+
+Le codex demande, pour chaque réplique fétiche enregistrée d'un PNJ dont le portrait est confirmé, la vidéo de ce
+portrait qui parle pendant la durée de la réplique : job `animation` (`POST /api/v1/animations`, voir [REST](rest.md)).
+C'est un travail de nuit, **jamais en direct** : priorité la plus basse, comme la musique (après la génération par lot,
+ID-11), il cède la place à toute voix, image ou son en file, n'avance pas pendant une partie (même lecture du hub que la
+musique) et, PC éteint, reste en file au lieu d'échouer. Pas de repli distant : sans vidéo, la table montre le portrait
+fixe.
+
+rpg-media envoie le portrait et la durée de la réplique (lue dans son audio, 20 s au plus : `animation_too_long`, un calcul lancé ne s'interrompt pas et ne doit pas déborder
+longtemps sur une partie qui commence) à
+`POST /animate`, jamais le texte ni l'audio. Le serveur décharge son modèle, puis lance **LivePortrait** (code
+`KwaiVGI/LivePortrait` au commit `9b294b3`, poids `KlingTeam/LivePortrait` figés, MIT ; détecteur InsightFace réservé à
+un usage non commercial, acceptable pour l'usage privé) dans un processus à part (`gpu_worker/animate.py`, Python 3.12
+dans `/opt/liveportrait-env`), en demi-précision. LivePortrait anime d'après une vidéo, pas d'après l'audio : la vidéo de
+conduite livrée (`d0.mp4`) est jouée en aller-retour jusqu'à la durée de la réplique ; le visage bouge et parle, sans
+synchronisation labiale. Sortie : WebM VP9, 720 px de haut au plus (le format que la TV lit déjà pour les effets visuels, y compris dans un
+Chromium sans H.264). Un portrait sans visage
+détectable (cadrage en pied, créature) fait échouer le job (`provider_unavailable`) : le portrait reste fixe.
+
+Coût mesuré au banc du 26/12 : environ 12 s de calcul par seconde de vidéo, 5,4 Go de VRAM ; une réplique de 6 s
+prend un peu plus d'une minute. Un univers type demande plusieurs nuits : ce qui manque garde le portrait fixe. Poids
+(~500 Mo) téléchargés à la première animation dans le volume (`/cache/liveportrait`). Serveur d'avant ce lot : 404 sur
+`/animate`, le job échoue ; **reconstruire** l'image (`maj-serveur`).
 
 ## Transcription (saisie vocale, lot 1)
 

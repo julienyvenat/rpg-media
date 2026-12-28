@@ -5,7 +5,8 @@ stays on Qwen3-TTS VoiceDesign (bench of 27/11/2026); lines are cloned by Fish S
 Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
 first. M-LSD (map walls, 6 MB) stays loaded beside it. Whisper large-v3-turbo int8 (1.2 GB, Whisper bench of 26/12/2026)
 stays loaded beside the image model; the fp32 voice fills the card, so the voice and Whisper replace each other. Music (ACE-Step 1.5) runs in a separate process, after
-everything here is unloaded (CDC Musique générée en local, lot 1, `gpu_worker/music.py`).
+everything here is unloaded (CDC Musique générée en local, lot 1, `gpu_worker/music.py`), and so does the animated
+portrait (LivePortrait, CDC identité des PNJ ID-14, `gpu_worker/animate.py`).
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import tempfile
 import threading
@@ -36,6 +38,8 @@ MODELS = {
     "music": "ACE-Step/Ace-Step1.5",
     # Saisie vocale (SV-4, banc Whisper du 26/12) : faster-whisper large-v3-turbo int8, vocabulaire en initial_prompt.
     "transcription": os.environ.get("GPU_TRANSCRIPTION_MODEL", "large-v3-turbo"),
+    # Portrait animé (ID-14, banc d'identité du 26/12) : LivePortrait (MIT), fp16, dans un processus à part.
+    "animation": "KlingTeam/LivePortrait",
 }
 VOICE_KINDS = ("design", "clone")
 FISH_REVISION = "f4b445029346701e082b60bb63fcc2d1bb17a0e2"  # même révision que le banc d'identité du 26/12
@@ -54,6 +58,9 @@ LOG = logging.getLogger("gpu_worker")
 # Environnement Python de la musique (Python 3.12, ACE-Step 1.5) et délai d'un lot : chargement, 1 à 2 morceaux de 3 min.
 MUSIC_PYTHON = os.environ.get("GPU_MUSIC_PYTHON", "/opt/music/bin/python")
 MUSIC_TIMEOUT = float(os.environ.get("GPU_MUSIC_TIMEOUT", "1800"))
+# Environnement Python de LivePortrait et délai d'une réplique : 12 s de calcul par seconde, 60 s de réplique au plus.
+ANIMATION_PYTHON = os.environ.get("GPU_ANIMATION_PYTHON", "/opt/liveportrait-env/bin/python")
+ANIMATION_TIMEOUT = float(os.environ.get("GPU_ANIMATION_TIMEOUT", "1500"))
 SEED_RETRY = 1_000_003  # MG-8 : sans point de coupe, une autre graine avant de rendre loop_not_found
 LANGUAGES = {"fr": "French", "en": "English"}
 STEPS = int(os.environ.get("GPU_IMAGE_STEPS", "25"))
@@ -277,6 +284,31 @@ class GpuBackend:
             if result.get("error") == "loop_not_found":
                 raise LoopNotFound()
             return (Path(out) / "loop.wav").read_bytes(), result
+
+    def animate(self, picture, seconds, *, command=None):
+        """WebM du portrait qui parle pendant `seconds`, après déchargement de la voix ou de l'image ; le processus de
+        LivePortrait se termine avec la vidéo. `command` remplace la commande du processus en test."""
+        self.unload()
+        with tempfile.TemporaryDirectory() as out:
+            source = Path(out) / ("portrait.png" if picture.startswith(b"\x89PNG") else "portrait.jpg")
+            source.write_bytes(picture)
+            job = {"source": str(source), "seconds": seconds, "out": out}
+            # Groupe de processus à part : au délai dépassé, LivePortrait et ffmpeg, lancés par animate.py, sont tués
+            # avec lui ; sinon ils garderaient la carte pendant que le serveur charge le modèle suivant.
+            process = subprocess.Popen(command or [ANIMATION_PYTHON, "-m", "gpu_worker.animate"], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                       cwd=Path(__file__).resolve().parents[1])
+            try:
+                _, stderr = process.communicate(json.dumps(job), timeout=ANIMATION_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                LOG.error("animation process timed out")
+                raise RuntimeError("animation process timed out") from None
+            if process.returncode != 0:
+                LOG.error("animation process failed (code %s, %s)", process.returncode, exception_name(stderr))
+                raise RuntimeError("animation process failed")
+            return (Path(out) / "animation.webm").read_bytes()
 
 
 def fish_weights():

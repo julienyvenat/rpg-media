@@ -1,0 +1,20 @@
+# Processus du portrait animé (gpu_worker/animate.py, environnement /opt/liveportrait-env), comme l'image LivePortrait
+# du banc d'identité (rpg-platform bench/gpu/Dockerfile.liveportrait) : dépendances de inference.py au commit figé, sans torch (cu126,
+# installé avant) ni gradio. onnxruntime-gpu 1.20 : CUDA 12 et cuDNN 9, fournis par l'image de base.
+numpy==1.26.4
+pyyaml
+opencv-python-headless==4.10.0.84
+scipy==1.13.1
+imageio==2.34.2
+imageio-ffmpeg==0.5.1
+tqdm
+rich
+onnx==1.16.1
+onnxruntime-gpu==1.20.2
+scikit-image==0.24.0
+tyro==0.8.5
+pykalman==0.9.7
+pillow
+huggingface_hub
+# insightface (dépendance vendue de LivePortrait) importe requests ; rien d'autre ne le tire.
+requests
