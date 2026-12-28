@@ -17,6 +17,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import tempfile
 import threading
@@ -292,11 +293,20 @@ class GpuBackend:
             source = Path(out) / ("portrait.png" if picture.startswith(b"\x89PNG") else "portrait.jpg")
             source.write_bytes(picture)
             job = {"source": str(source), "seconds": seconds, "out": out}
-            process = subprocess.run(command or [ANIMATION_PYTHON, "-m", "gpu_worker.animate"], input=json.dumps(job),
-                                     capture_output=True, text=True, timeout=ANIMATION_TIMEOUT,
-                                     cwd=Path(__file__).resolve().parents[1])
+            # Groupe de processus à part : au délai dépassé, LivePortrait et ffmpeg, lancés par animate.py, sont tués
+            # avec lui ; sinon ils garderaient la carte pendant que le serveur charge le modèle suivant.
+            process = subprocess.Popen(command or [ANIMATION_PYTHON, "-m", "gpu_worker.animate"], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                       cwd=Path(__file__).resolve().parents[1])
+            try:
+                _, stderr = process.communicate(json.dumps(job), timeout=ANIMATION_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                LOG.error("animation process timed out")
+                raise RuntimeError("animation process timed out") from None
             if process.returncode != 0:
-                LOG.error("animation process failed (code %s, %s)", process.returncode, exception_name(process.stderr))
+                LOG.error("animation process failed (code %s, %s)", process.returncode, exception_name(stderr))
                 raise RuntimeError("animation process failed")
             return (Path(out) / "animation.webm").read_bytes()
 

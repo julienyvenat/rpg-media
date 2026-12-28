@@ -634,3 +634,29 @@ def test_animate_process_commands(tmp_path):
     (tmp_path / "s0--d0.mp4").write_bytes(b"v")
     (tmp_path / "s0--d0_concat.mp4").write_bytes(b"v")
     assert animate.animated(tmp_path).name == "s0--d0.mp4"
+
+
+def test_animation_timeout_kills_liveportrait_and_its_children(tmp_path, monkeypatch, caplog):
+    """Délai dépassé : animate.py et ce qu'il a lancé (LivePortrait, ffmpeg) quittent la carte avec lui."""
+    import os
+    from gpu_worker import backend as module
+    monkeypatch.setitem(sys.modules, "torch", Card())
+    monkeypatch.setattr(module, "ANIMATION_TIMEOUT", 1.0)
+    script = tmp_path / "slow_animate.py"
+    script.write_text(
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"pathlib.Path({str(tmp_path / 'child.pid')!r}).write_text(str(child.pid))\n"
+        "time.sleep(60)\n")
+    with pytest.raises(RuntimeError):
+        GpuBackend().animate(png(32, 48), 2, command=[sys.executable, str(script)])
+    pid = int((tmp_path / "child.pid").read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("le processus enfant tourne encore")
+    assert "animation process timed out" in caplog.text

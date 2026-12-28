@@ -161,7 +161,8 @@ ID-11), il cède la place à toute voix, image ou son en file, n'avance pas pend
 musique) et, PC éteint, reste en file au lieu d'échouer. Pas de repli distant : sans vidéo, la table montre le portrait
 fixe.
 
-rpg-media envoie le portrait et la durée de la réplique (lue dans son audio, 60 s au plus : `animation_too_long`) à
+rpg-media envoie le portrait et la durée de la réplique (lue dans son audio, 20 s au plus : `animation_too_long`, un calcul lancé ne s'interrompt pas et ne doit pas déborder
+longtemps sur une partie qui commence) à
 `POST /animate`, jamais le texte ni l'audio. Le serveur décharge son modèle, puis lance **LivePortrait** (code
 `KwaiVGI/LivePortrait` au commit `9b294b3`, poids `KlingTeam/LivePortrait` figés, MIT ; détecteur InsightFace réservé à
 un usage non commercial, acceptable pour l'usage privé) dans un processus à part (`gpu_worker/animate.py`, Python 3.12

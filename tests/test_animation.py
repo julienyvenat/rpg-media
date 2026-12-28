@@ -203,3 +203,27 @@ def test_rest_animation_of_a_creator_portrait(rest):
     # Un service de campagne (la table) ne lit pas un média de préparation : il passe par le codex.
     table = service(key, "service/table", ["media:read"])
     assert client.get(f"/api/v1/assets/{ident}", headers=table).status_code == 404
+
+
+def test_a_waiting_animation_never_holds_back_newer_music(setup):
+    """PC éteint : l'animation repasse en fin de file ; la musique soumise après elle est prise et échoue vite."""
+    from rpg_media.providers.music import FakeMusicProvider
+    queue, gpu, _, portrait, voice = setup
+    queue.providers["fake-music"] = FakeMusicProvider()
+    gpu.up = False
+    waiting = run(queue.submit(animation(portrait, voice), codex()))
+    run(queue.run_one())
+    music = run(queue.submit(Generation(music={"description": "chant", "scene_ref": None}, provider="fake-music",
+                                        universe_ref=UNIVERSE), preparer()))
+    for _ in range(2):  # l'animation, plus ancienne, est reprise une fois, repasse derrière, puis vient la musique
+        queue.background_hold = 0.0
+        run(queue.run_one())
+    assert job_of(queue, music).status == "done" and job_of(queue, waiting).status == "queued"
+
+
+def test_lines_longer_than_twenty_seconds_are_not_animated(setup):
+    queue, _, _, portrait, _ = setup
+    long_voice = stored(queue, wav(22050 * 21), "voice", "audio/wav")
+    with pytest.raises(JobError) as error:
+        run(queue.submit(animation(portrait, long_voice), codex()))
+    assert error.value.code == "animation_too_long"

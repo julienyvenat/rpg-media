@@ -115,7 +115,7 @@ Portrait animé d'une réplique (CDC identité des PNJ v1.2, ID-14) : `POST /api
 préparation (`media:generate` + `media:prepare`, hors campagne, `universe_ref` obligatoire ; sinon `forbidden`), corps
 `{"animation": {"portrait_asset_id", "voice_asset_id"}, "provider": "default", "universe_ref"}`. Les deux ids (UUID
 sans préfixe) désignent une image et un audio de préparation de cet univers (sinon `reference_not_found`) ; une réplique
-de plus de 60 s donne `animation_too_long`. Réponse 202, job `animation` (dernière priorité, jamais pendant une partie,
+de plus de 20 s donne `animation_too_long`. Réponse 202, job `animation` (dernière priorité, jamais pendant une partie,
 PC éteint : il attend en file). Le contenu du portrait et de l'audio entre dans l'empreinte : la même paire rend le même
 job, un portrait ou une réplique refaits en donnent un nouveau. Le job fait donne un asset de préparation `animation`
 (`video/webm`, coût nul, `generation_parameters.animation_of = {portrait, voice}` en `media:asset/…`,

@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .images import ProviderError
 
 EBML = b"\x1a\x45\xdf\xa3"
-MAX_SECONDS = 60.0  # LivePortrait : environ 12 s de calcul par seconde de vidéo (banc du 26/12), soit 12 min au plus
+# LivePortrait : ~12 s de calcul par seconde de vidéo (banc du 26/12). Un calcul lancé ne s'interrompt pas : 4 min au
+# plus, pour ne pas déborder longtemps sur une partie qui commence.
+MAX_SECONDS = 20.0
 
 
 class AnimationRequest(BaseModel):

@@ -862,12 +862,14 @@ class JobQueue:
             session.add(reservation)
             session.commit()
 
-    def requeue(self, ident):
+    def requeue(self, ident, back=False):
         """Job musique en attente (partie en cours, job prioritaire arrivé, worker arrêté) : il repart en file avec ses
         versions déjà faites et reprend à la suivante."""
         with Session(self.store.engine) as session:
             job = session.get(Job, ident)
             job.status, job.updated_at = "queued", datetime.now(timezone.utc)
+            if back:
+                job.created_at = job.updated_at
             session.add(job)
             session.commit()
 
@@ -917,7 +919,8 @@ class JobQueue:
                 sent=True
                 assets=await self.animation_assets(job,payload,provider)
                 if assets is None:
-                    await asyncio.to_thread(self.requeue,job.id)
+                    # En fin de file : une animation qui attend le PC ou la nuit ne retient pas une musique plus récente.
+                    await asyncio.to_thread(self.requeue,job.id,back=True)
                     return False
                 await asyncio.to_thread(self.finish,job.id,assets=assets,actual=0)
                 return True
