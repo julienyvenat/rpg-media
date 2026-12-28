@@ -1,4 +1,4 @@
-"""Local GPU server (dedicated GTX 1080, CDC identité des PNJ, lot 1): Qwen3-TTS voices and SD 1.5 portraits, cost 0.
+"""Local GPU server (dedicated GTX 1080, CDC identité des PNJ, lot 1): NPC voices and SD 1.5 portraits, cost 0.
 
 The server (`gpu-worker/`) runs one job at a time and keeps one model in VRAM; see docs/local-gpu.md for its contract.
 """
@@ -72,10 +72,11 @@ class LocalGpu:
 
 
 class LocalSpeechProvider(LocalGpu, SpeechProvider):
-    """Voice design (Qwen3-TTS 1.7B VoiceDesign) or cloning of a confirmed reference voice (Qwen3-TTS 1.7B Base), fp32."""
+    """Voice design (Qwen3-TTS 1.7B VoiceDesign) or cloning of a confirmed reference voice (Fish Speech S1-mini, with
+    the emotion marker of a signature line), fp32."""
     name = "local-speech"
-    model = "qwen3-tts-1.7b"
-    # A designed voice must come from a single segment; lines are short anyway (about 34 s of GPU per 6 s of audio).
+    model = "qwen3-tts-1.7b-fish-s1-mini"
+    # A designed voice must come from a single segment; lines are short anyway (about 23 s of GPU per 6 s of audio).
     max_characters = 1000
 
     def validate_format(self, request):
@@ -99,6 +100,8 @@ class LocalSpeechProvider(LocalGpu, SpeechProvider):
                 raise ProviderError("unsupported_voice")
             body.update(mode="clone", reference_text=request.reference_text,
                         reference_audio=base64.b64encode(reference_audio).decode())
+            if request.emotion is not None:
+                body["emotion"] = request.emotion
         data = await self.post("/speech", body)
         validate_audio(data, "audio/wav")
         return SpeechResult(data, "audio/wav", self.name, self.model, Decimal("0"), "EUR")

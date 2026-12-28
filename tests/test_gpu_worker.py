@@ -47,8 +47,8 @@ class FakeBackend:
         self.work("design", text, lang, description, seed)
         return wav()
 
-    def clone(self, text, lang, reference, reference_text, seed):
-        self.work("clone", text, lang, reference, reference_text, seed)
+    def clone(self, text, lang, reference, reference_text, seed, emotion=None):
+        self.work("clone", text, lang, reference, reference_text, seed, emotion)
         return wav()
 
     def image(self, prompt, width, height, seed):
@@ -98,7 +98,10 @@ def test_worker_endpoints_and_validation():
     reference = base64.b64encode(wav()).decode()
     assert client.post("/speech", json={"mode": "clone", "text": "Salut.", "reference_audio": reference,
                                         "reference_text": "Bonjour."}).status_code == 200
-    assert backend.calls[-1][3] == wav()
+    assert backend.calls[-1][3] == wav() and backend.calls[-1][6] is None
+    assert client.post("/speech", json={"mode": "clone", "text": "Dehors !", "reference_audio": reference,
+                                        "reference_text": "Bonjour.", "emotion": "anger"}).status_code == 200
+    assert backend.calls[-1][6] == "anger"
     assert client.post("/image", json={"prompt": "dwarf", "width": 1024, "height": 1536, "seed": 1}).status_code == 200
     for path, body in (("/speech", {"mode": "design", "text": "x"}),
                        ("/speech", {"mode": "clone", "text": "x", "reference_audio": reference}),
@@ -106,6 +109,9 @@ def test_worker_endpoints_and_validation():
                        ("/speech", {"mode": "clone", "text": "x", "reference_audio": base64.b64encode(b"MP3").decode(),
                                     "reference_text": "x"}),
                        ("/speech", {"mode": "design", "text": "x" * 1001, "voice_design": "v"}),
+                       ("/speech", {"mode": "design", "text": "x", "voice_design": "v", "emotion": "fear"}),
+                       ("/speech", {"mode": "clone", "text": "x", "reference_audio": reference, "reference_text": "x",
+                                    "emotion": "(scared)"}),
                        ("/image", {"prompt": "x", "width": 512, "height": 700})):
         assert client.post(path, json=body).status_code == 422, body
 
@@ -153,14 +159,124 @@ def test_rpg_media_providers_speak_the_worker_contract():
     image = LocalImageProvider(url="http://gpu:8090", transport=transport)
     assert asyncio.run(speech.available())
     asyncio.run(speech.generate(SpeechRequest(text="Bonjour.", lang="fr", format="wav", voice_design="Voix grave.", seed=9)))
-    clone = SpeechRequest(text="Salut.", lang="fr", format="wav", reference_asset_id="asset/00000000-0000-0000-0000-000000000000", reference_text="Bonjour.")
+    clone = SpeechRequest(text="Salut.", lang="fr", format="wav", reference_asset_id="asset/00000000-0000-0000-0000-000000000000", reference_text="Bonjour.", emotion="threat")
     asyncio.run(speech.generate(clone, reference_audio=wav()))
+    assert backend.calls[1][6] == "threat"
     result = asyncio.run(image.generate(ImageRequest(type="portrait", prompt="dwarf", width=1024, height=1024, seed=3)))
     assert [call[0] for call in backend.calls] == ["design", "clone", "image"] and result.cost_amount == 0
     assert backend.calls[0] == ("design", "Bonjour.", "fr", "Voix grave.", 9)
     failing = LocalImageProvider(url="http://gpu:8090", transport=httpx.ASGITransport(app=create_app(FakeBackend(fail=True))))
     with pytest.raises(ProviderError, match="provider_unavailable"):
         asyncio.run(failing.generate(ImageRequest(type="portrait", prompt="x", width=1024, height=1024)))
+
+
+def fish_modules(monkeypatch, events, init_fails=False, codec_fails=False):
+    """Fish Speech et torch simulés : chargement, requêtes reçues par le moteur, arrêt du fil du modèle de langue."""
+    import queue as queues
+    import types
+
+    class Engine:
+        def __init__(self, llama_queue, decoder_model, precision, compile):
+            events.append(("engine", decoder_model, precision, compile))
+
+        def inference(self, request):
+            events.append(("speak", request.text, request.seed, request.references[0].audio,
+                           request.references[0].text))
+            yield types.SimpleNamespace(code="final", audio=(44100, [0.0] * 441), error=None)
+
+    def launch(checkpoint_path, device, precision, compile):
+        events.append(("llama", checkpoint_path, device, precision, compile))
+        requests, ready = queues.Queue(), threading.Event()
+
+        def worker():  # même nom de fonction que dans Fish Speech : le moteur reconnaît son fil ainsi
+            if init_fails:
+                raise MemoryError("CUDA out of memory")  # comme Fish Speech : l'attente du chargement ne finit jamais
+            ready.set()
+            while requests.get() is not None:
+                pass
+            events.append(("llama-stopped",))
+        threading.Thread(target=worker, daemon=True).start()
+        ready.wait()
+        return requests
+
+    def codec(config_name, checkpoint_path, device):
+        events.append(("codec", config_name, checkpoint_path))
+        if codec_fails:
+            raise RuntimeError("codec")
+        return "codec"
+
+    def module(**names):
+        return types.SimpleNamespace(**names)
+
+    monkeypatch.setitem(sys.modules, "torch", module(cuda=module(empty_cache=lambda: None), float32="fp32"))
+    monkeypatch.setitem(sys.modules, "fish_speech", module())
+    monkeypatch.setitem(sys.modules, "fish_speech.inference_engine", module(TTSInferenceEngine=Engine))
+    monkeypatch.setitem(sys.modules, "fish_speech.models.dac.inference", module(load_model=codec))
+    monkeypatch.setitem(sys.modules, "fish_speech.models.text2semantic.inference",
+                        module(launch_thread_safe_queue=launch))
+    monkeypatch.setitem(sys.modules, "fish_speech.utils.schema", module(
+        ServeReferenceAudio=lambda audio, text: module(audio=audio, text=text), ServeTTSRequest=lambda **f: module(**f)))
+    monkeypatch.setitem(sys.modules, "loguru", module(logger=module(disable=lambda name: events.append(("quiet", name)))))
+    monkeypatch.setitem(sys.modules, "soundfile", module(write=lambda out, samples, rate, **kw: out.write(b"RIFF")))
+
+
+def test_backend_clones_with_fish_speech_fp32_and_its_emotion_markers(tmp_path, monkeypatch):
+    """Décision du 28/12 (banc identité) : Fish Speech S1-mini fp32 clone les répliques, marqueur d'émotion en tête."""
+    import gpu_worker.backend as backend_module
+    events = []
+    fish_modules(monkeypatch, events)
+    for name in backend_module.FISH_FILES:
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setattr(backend_module, "FISH_PATH", str(tmp_path))
+    backend = GpuBackend()
+    assert backend.models()["clone"] == "fishaudio/s1-mini"
+    assert backend.clone("Dehors !", "fr", b"RIFF-ref", "Bonjour.", 7, "anger").startswith(b"RIFF")
+    assert events.pop(0) == ("quiet", "fish_speech")  # Fish Speech journalise le texte de chaque réplique
+    assert events[:3] == [("llama", str(tmp_path), "cuda", "fp32", False),
+                          ("codec", "modded_dac_vq", str(tmp_path / "codec.pth")), ("engine", "codec", "fp32", False)]
+    assert events[3] == ("speak", "(angry) Dehors !", 7, b"RIFF-ref", "Bonjour.")
+    backend.clone("Bonjour.", "fr", b"RIFF-ref", "Bonjour.", 7)
+    backend.clone("Un pas de plus.", "fr", b"RIFF-ref", "Bonjour.", 7, "threat")
+    backend.clone("Pitié !", "fr", b"RIFF-ref", "Bonjour.", 7, "fear")
+    assert [e[1] for e in events[4:]] == ["Bonjour.", "(scornful) Un pas de plus.", "(scared) Pitié !"]
+    assert backend.kind == "clone" and len([e for e in events if e[0] == "llama"]) == 1  # modèle gardé entre deux
+    backend.unload()  # musique : le fil du modèle de langue s'arrête et rend la carte
+    assert events[-1] == ("llama-stopped",) and backend.kind is None
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # le fil simulé meurt exprès
+@pytest.mark.parametrize("failure", ["init_fails", "codec_fails"])
+def test_a_failed_fish_load_never_holds_the_card(tmp_path, monkeypatch, failure):
+    """Modèle de langue qui ne se charge pas (Fish Speech attendrait sans fin) ou codec en échec : la réplique échoue,
+    le fil du modèle de langue est arrêté, la carte reste libre pour la demande suivante."""
+    import gpu_worker.backend as backend_module
+    events = []
+    fish_modules(monkeypatch, events, **{failure: True})
+    for name in backend_module.FISH_FILES:
+        (tmp_path / name).write_bytes(b"x")
+    monkeypatch.setattr(backend_module, "FISH_PATH", str(tmp_path))
+    started = time.monotonic()
+    with pytest.raises(RuntimeError):
+        GpuBackend().clone("Dehors !", "fr", b"RIFF-ref", "Bonjour.", 7)
+    assert time.monotonic() - started < 5
+    if failure == "codec_fails":
+        assert events[-1] == ("llama-stopped",)
+
+
+def test_fish_weights_come_from_the_bench_cache_or_the_gated_repository(tmp_path, monkeypatch):
+    import types
+    import gpu_worker.backend as backend_module
+    calls = []
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(
+        snapshot_download=lambda repo, revision, local_dir: calls.append((repo, revision, local_dir)) or local_dir))
+    monkeypatch.setattr(backend_module, "FISH_PATH", str(tmp_path / "banc"))
+    monkeypatch.setattr(backend_module, "CACHE", str(tmp_path / "cache"))
+    assert backend_module.fish_weights() == str(tmp_path / "cache" / "fish") and calls == [
+        ("fishaudio/s1-mini", backend_module.FISH_REVISION, str(tmp_path / "cache" / "fish"))]
+    (tmp_path / "banc").mkdir()
+    for name in backend_module.FISH_FILES:
+        (tmp_path / "banc" / name).write_bytes(b"x")
+    assert backend_module.fish_weights() == str(tmp_path / "banc") and len(calls) == 1
 
 
 def test_cancelled_request_keeps_the_card_until_its_job_ends():

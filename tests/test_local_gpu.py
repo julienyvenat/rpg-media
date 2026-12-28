@@ -6,6 +6,7 @@ import json
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from PIL import Image
 from sqlmodel import Session
 
@@ -190,6 +191,36 @@ def test_design_then_clone_through_the_queue_with_cache(store):
     assert body["mode"] == "clone" and base64.b64decode(body["reference_audio"]) == store.blob_path(reference).read_bytes()
 
 
+def test_signature_line_emotion_reaches_the_local_server_and_the_fingerprint(store):
+    gpu = Gpu()
+    queue = queue_with(store, **{"local-speech": gpu.speech()})
+    reference = store.create(wav(), type="voice", mime="audio/wav", request_fingerprint="r", owner_sub="user/alice",
+                             campaign_ref="campaign/alpha", provider="local-speech")
+    line = dict(text="Dehors !", reference_asset_id=reference.id, reference_text="x")
+    plain = run(queue.submit(speech(**line), OWNER))
+    assert "emotion" not in plain.request["speech"]  # absente : l'empreinte des répliques sans émotion ne change pas
+    done(queue, plain)
+    assert "emotion" not in gpu.calls[-1][2]
+    angry = run(queue.submit(speech(**line, emotion="anger"), OWNER))
+    assert angry.id != plain.id and angry.request["speech"]["emotion"] == "anger"
+    done(queue, angry)
+    assert gpu.calls[-1][2]["emotion"] == "anger"
+    with pytest.raises(ValidationError):  # le marqueur ne sert qu'au clonage d'une voix confirmée
+        speech(text="Bonjour.", voice_design=DESIGN, emotion="fear")
+    with pytest.raises(ValidationError):
+        speech(**line, emotion="joy")
+
+
+def test_clone_fallback_drops_the_emotion(store):
+    registry = ProviderRegistry({"local-speech": Gpu(up=False).speech(), "piper-speech": Piper().provider()})
+    queue = JobQueue(store, registry, membership=membership)
+    reference = store.create(wav(), type="voice", mime="audio/wav", request_fingerprint="r", owner_sub="user/alice",
+                             campaign_ref="campaign/alpha", provider="local-speech")
+    job = run(queue.submit(speech(text="Dehors !", reference_asset_id=reference.id, reference_text="x",
+                                  emotion="anger"), OWNER))
+    assert job.request["provider"] == "piper-speech" and "emotion" not in job.request["speech"]
+
+
 def test_clone_reference_must_be_a_voice_the_caller_controls(store):
     gpu = Gpu()
     queue = queue_with(store, **{"local-speech": gpu.speech()})
@@ -286,7 +317,7 @@ def test_clone_fallback_prefers_free_openrouter_in_its_format(store):
                              campaign_ref="campaign/alpha", provider="local-speech")
     line = speech(text="Pas un pas de plus !", reference_asset_id=reference.id, reference_text="x")
     # Gratuit d'abord (OpenRouter approuvé, en MP3), le modèle local demandé n'est pas transmis au repli.
-    job = run(queue.submit(line.model_copy(update={"model": "qwen3-tts-1.7b"}), OWNER))
+    job = run(queue.submit(line.model_copy(update={"model": "qwen3-tts-1.7b-fish-s1-mini"}), OWNER))
     assert job.request["provider"] == speech_provider_key("free/voice") and job.request["speech"]["format"] == "mp3"
     # Sans OpenRouter : Piper (gratuit) passe avant l'option OpenAI payante.
     del registry[speech_provider_key("free/voice")]

@@ -500,7 +500,7 @@ class JobQueue:
         name, audio = fallbacks[0]
         # A remote voice cannot clone: the line is spoken with a generic voice and cached under its own fingerprint.
         speech = generation.speech.model_copy(update={'reference_asset_id': None, 'reference_text': None, 'seed': None,
-                                                      'format': audio})
+                                                      'emotion': None, 'format': audio})
         return await self.resolve_generation(generation.model_copy(update={'provider': name, 'model': None, 'speech': speech}))
 
     def reference_voice(self, ident, principal, campaign_ref):

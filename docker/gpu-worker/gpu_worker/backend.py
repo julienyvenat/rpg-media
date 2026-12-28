@@ -1,4 +1,6 @@
-"""Models retained by the GTX 1080 bench (27/11/2026), all in fp32: fp16 is slow on Pascal and degraded the voices.
+"""Models retained by the GTX 1080 benches, all in fp32: fp16 is slow on Pascal and degraded the voices. Voice design
+stays on Qwen3-TTS VoiceDesign (bench of 27/11/2026); lines are cloned by Fish Speech S1-mini with an emotion marker
+(identity bench of 26/12/2026, chosen by ear on 28/12/2026).
 
 Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
 first. M-LSD (map walls, 6 MB) stays loaded beside it. Whisper large-v3-turbo int8 (1.2 GB, Whisper bench of 26/12/2026)
@@ -16,12 +18,15 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
+import time
 
 from .app import LoopNotFound
 
 MODELS = {
     "design": os.environ.get("GPU_DESIGN_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),
-    "clone": os.environ.get("GPU_CLONE_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"),
+    # Fish Speech S1-mini (code Apache 2.0, poids CC-BY-NC-SA 4.0 : usage privé seulement), fp32 : il remplit la carte.
+    "clone": "fishaudio/s1-mini",
     "image": os.environ.get("GPU_IMAGE_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5"),
     # M-LSD (détecteur de segments, Apache 2.0) : murs proposés sur une carte, CDC Murs lot 2.
     "walls": os.environ.get("GPU_WALLS_MODEL", "lllyasviel/Annotators/mlsd_large_512_fp32.pth"),
@@ -33,6 +38,16 @@ MODELS = {
     "transcription": os.environ.get("GPU_TRANSCRIPTION_MODEL", "large-v3-turbo"),
 }
 VOICE_KINDS = ("design", "clone")
+FISH_REVISION = "f4b445029346701e082b60bb63fcc2d1bb17a0e2"  # même révision que le banc d'identité du 26/12
+# Le dépôt des poids est « gated » : ils sont lus dans le cache du banc d'identité (monté en lecture seule par
+# compose.gpu.yaml), sinon téléchargés avec HF_TOKEN dans le cache du serveur.
+FISH_PATH = os.environ.get("GPU_FISH_PATH", "/bench-cache/identite/fish")
+FISH_FILES = ("model.pth", "codec.pth", "config.json", "tokenizer.tiktoken", "special_tokens.json")
+# Chargement du modèle de langue : 125 s au banc. Fish Speech attend son fil sans fin si le chargement échoue.
+FISH_LOAD_TIMEOUT = float(os.environ.get("GPU_FISH_LOAD_TIMEOUT", "900"))
+CACHE = "/cache"
+# Marqueurs d'émotion de Fish Speech pour les répliques fétiches (CDC §4 : peur, colère, menace), ceux du banc.
+EMOTION_MARKERS = {"fear": "(scared)", "anger": "(angry)", "threat": "(scornful)"}
 SAMPLE_RATE = 16000
 VOCABULARY_PROMPT = {"fr": "Partie de jeu de rôle. Noms propres : ", "en": "Role-playing game session. Proper names: "}
 LOG = logging.getLogger("gpu_worker")
@@ -73,9 +88,18 @@ class GpuBackend:
         self.unload_whisper()
         if self.model is None and self.walls_model is None:
             return
+        self.walls_model = None
+        self.drop_model()
+
+    def drop_model(self):
+        """Rend la VRAM du modèle de voix ou d'image. Fish Speech garde son modèle de langue dans un fil : l'arrêter
+        d'abord, sinon ses poids restent sur la carte."""
         import torch
 
-        self.kind, self.model, self.walls_model = None, None, None
+        if self.kind == "clone":
+            self.model["queue"].put(None)
+            self.model["thread"].join(timeout=30)
+        self.kind, self.model = None, None
         gc.collect()
         torch.cuda.empty_cache()
 
@@ -89,11 +113,7 @@ class GpuBackend:
     def load_whisper(self):
         if self.whisper is None:
             if self.kind in VOICE_KINDS:  # permutation : la voix fp32 ne laisse pas la place (~2,4 s mesurées)
-                import torch
-
-                self.kind, self.model = None, None
-                gc.collect()
-                torch.cuda.empty_cache()
+                self.drop_model()
             from faster_whisper import WhisperModel
 
             self.whisper = WhisperModel(MODELS["transcription"], device="cuda", compute_type="int8")
@@ -130,9 +150,7 @@ class GpuBackend:
 
         if kind in VOICE_KINDS:
             self.unload_whisper()
-        self.kind, self.model = None, None
-        gc.collect()
-        torch.cuda.empty_cache()
+        self.drop_model()
         if kind == "image":
             from diffusers import StableDiffusionPipeline
 
@@ -142,6 +160,8 @@ class GpuBackend:
             pipe.to("cuda")
             pipe.enable_vae_slicing()
             model = pipe
+        elif kind == "clone":
+            model = load_fish(torch.float32)
         else:
             from qwen_tts import Qwen3TTSModel
 
@@ -170,15 +190,25 @@ class GpuBackend:
         wavs, rate = model.generate_voice_design(text=text, language=LANGUAGES[lang], instruct=description)
         return self.wav(wavs[0], rate)
 
-    def clone(self, text, lang, reference, reference_text, seed):
+    def clone(self, text, lang, reference, reference_text, seed, emotion=None):
+        """Réplique dite par la voix de référence ; Fish Speech reconnaît seul la langue du texte."""
+        from fish_speech.utils.schema import ServeReferenceAudio, ServeTTSRequest
+
         model = self.load("clone")
-        with tempfile.NamedTemporaryFile(suffix=".wav") as file:
-            file.write(reference)
-            file.flush()
-            prompt = model.create_voice_clone_prompt(ref_audio=file.name, ref_text=reference_text, x_vector_only_mode=False)
-        self.seed(seed)
-        wavs, rate = model.generate_voice_clone(text=text, language=LANGUAGES[lang], voice_clone_prompt=prompt)
-        return self.wav(wavs[0], rate)
+        if emotion is not None:
+            text = f"{EMOTION_MARKERS[emotion]} {text}"
+        request = ServeTTSRequest(text=text, references=[ServeReferenceAudio(audio=reference, text=reference_text)],
+                                  seed=seed, use_memory_cache="on", format="wav", normalize=False)
+        final = None
+        for result in model["tts"].inference(request):
+            if result.code == "error":
+                raise RuntimeError("fish speech failed")  # jamais le texte : il peut être « MJ seul »
+            if result.code == "final":
+                final = result.audio
+        if final is None:
+            raise RuntimeError("fish speech returned no audio")
+        rate, samples = final
+        return self.wav(samples, rate)
 
     def image(self, prompt, width, height, seed):
         from PIL import Image
@@ -247,6 +277,57 @@ class GpuBackend:
             if result.get("error") == "loop_not_found":
                 raise LoopNotFound()
             return (Path(out) / "loop.wav").read_bytes(), result
+
+
+def fish_weights():
+    """Dossier des poids de Fish Speech : celui du banc s'il est complet, sinon un téléchargement (HF_TOKEN requis)."""
+    if all((Path(FISH_PATH) / name).is_file() for name in FISH_FILES):
+        return FISH_PATH
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(MODELS["clone"], revision=FISH_REVISION, local_dir=str(Path(CACHE) / "fish"))
+
+
+def load_fish(precision):
+    """Modèle de langue (dans son propre fil, comme au banc), codec et moteur de Fish Speech, sans compilation."""
+    from fish_speech.inference_engine import TTSInferenceEngine
+    from fish_speech.models.dac.inference import load_model
+    from fish_speech.models.text2semantic.inference import launch_thread_safe_queue
+    from loguru import logger
+
+    logger.disable("fish_speech")  # il journalise le texte de chaque réplique, qui peut être « MJ seul »
+    path = fish_weights()
+    before = set(threading.enumerate())
+    launched = []
+    # Lancé à part et surveillé : si le modèle ne se charge pas (mémoire pleine…), Fish Speech attendrait son fil sans
+    # fin et la carte resterait prise, transcription comprise.
+    launcher = threading.Thread(target=lambda: launched.append(launch_thread_safe_queue(
+        checkpoint_path=path, device="cuda", precision=precision, compile=False)), daemon=True)
+    launcher.start()
+    deadline = time.monotonic() + FISH_LOAD_TIMEOUT
+    while launcher.is_alive():
+        launcher.join(0.5)
+        # Fish Speech démarre son fil tout de suite : la demi-seconde passée, plus de fil vivant veut dire un échec.
+        if launcher.is_alive() and (not worker_threads(before) or time.monotonic() > deadline):
+            raise RuntimeError("fish speech language model did not load")
+    if not launched:
+        raise RuntimeError("fish speech language model did not load")
+    queue = launched[0]
+    # Le fil du modèle de langue (fonction `worker` de Fish Speech), à attendre quand on rend la carte.
+    thread = next(iter(worker_threads(before)), None)
+    try:
+        decoder = load_model(config_name="modded_dac_vq", checkpoint_path=str(Path(path) / "codec.pth"), device="cuda")
+        engine = TTSInferenceEngine(llama_queue=queue, decoder_model=decoder, precision=precision, compile=False)
+    except BaseException:
+        queue.put(None)  # sinon le modèle de langue resterait sur la carte, sans personne pour l'arrêter
+        if thread is not None:
+            thread.join(timeout=30)
+        raise
+    return {"tts": engine, "queue": queue, "thread": thread}
+
+
+def worker_threads(before):
+    return [t for t in threading.enumerate() if t not in before and t.name.endswith("(worker)")]
 
 
 def exception_name(stderr):

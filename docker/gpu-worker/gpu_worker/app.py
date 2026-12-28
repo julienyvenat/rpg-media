@@ -40,10 +40,11 @@ class SpeechBody(BaseModel):
     voice_design: str | None = Field(default=None, min_length=1, max_length=1000)
     reference_audio: str | None = Field(default=None, max_length=MAX_REFERENCE_BYTES * 4 // 3 + 4)
     reference_text: str | None = Field(default=None, min_length=1, max_length=2000)
+    emotion: Literal["fear", "anger", "threat"] | None = None  # réplique fétiche clonée, dite avec son émotion
 
     @model_validator(mode="after")
     def voice_source(self):
-        if self.mode == "design" and (self.voice_design is None or self.reference_audio is not None):
+        if self.mode == "design" and (self.voice_design is None or self.reference_audio is not None or self.emotion):
             raise ValueError("design needs voice_design only")
         if self.mode == "clone" and (self.reference_audio is None or self.reference_text is None or self.voice_design):
             raise ValueError("clone needs reference_audio and reference_text")
@@ -265,7 +266,8 @@ def create_app(backend) -> FastAPI:
                 raise HTTPException(422, "invalid_reference") from None
             if not reference.startswith(b"RIFF") or len(reference) > MAX_REFERENCE_BYTES:
                 raise HTTPException(422, "invalid_reference")
-            audio = await exclusive(backend.clone, body.text, body.lang, reference, body.reference_text, body.seed)
+            audio = await exclusive(backend.clone, body.text, body.lang, reference, body.reference_text, body.seed,
+                                    body.emotion)
         return Response(audio, media_type="audio/wav")
 
     @app.post("/image")

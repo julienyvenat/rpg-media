@@ -65,8 +65,8 @@ Le rattachement au type de créature (`monster/<slug>`) et la confirmation par l
 ## Images et voix préparées
 
 `POST /api/v1/images` et `/api/v1/speech` acceptent la même autorité, sans campagne : narration avec `provider: default`
-(Piper quand l'opérateur l'a configuré), répliques des PNJ avec la voix choisie par l'agent. Les voix Qwen3-TTS des PNJ
-viendront du fournisseur local (CDC Identité des PNJ, lot 1) ; d'ici là, Piper sert de repli.
+(Piper quand l'opérateur l'a configuré), répliques des PNJ avec la voix choisie par l'agent. Les voix des PNJ viennent
+du fournisseur local (CDC Identité des PNJ : conception Qwen3-TTS, répliques Fish Speech) ; PC éteint, Piper sert de repli.
 
 ## Remplacement par le créateur (PS-5)
 

@@ -17,8 +17,16 @@ RUN apt-get update \
 COPY requirements.txt constraints.txt /worker/
 # Deux couches : torch (~1,5 Go) reste en cache si l'installation suivante échoue.
 RUN pip3 install --index-url https://download.pytorch.org/whl/cu126 torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
-# Roues uniquement : aucune compilation de paquet source dans l'image.
+# Trois dépendances pur Python de Fish Speech publiées seulement en source (pour hydra-core et descript-audiotools) :
+# installées avant, le reste en roues uniquement, sans aucune compilation.
+RUN pip3 install antlr4-python3-runtime==4.9.3 argbind==0.3.9 randomname==0.2.1
 RUN pip3 install --only-binary=:all: -c /worker/constraints.txt -r /worker/requirements.txt
+# Fish Speech S1-mini (clonage des répliques) : code figé au commit du banc d'identité du 26/12, sans ses dépendances
+# (ni interface web, ni entraînement, ni pyaudio qui se compile). Poids CC-BY-NC-SA 4.0 : usage privé seulement.
+ARG FISH_COMMIT=d3df50503b36314a964f66cac1af1e19e95bcfa3
+RUN git clone -q https://github.com/fishaudio/fish-speech /opt/fish-speech \
+    && git -C /opt/fish-speech checkout -q $FISH_COMMIT \
+    && pip3 install --no-deps -e /opt/fish-speech
 
 # Musique générée (CDC Musique générée en local, lot 1) : ACE-Step 1.5 demande Python 3.11 ou plus et d'autres versions
 # de transformers et diffusers que les voix. Il tourne dans un processus à part (gpu_worker/music.py), avec son propre

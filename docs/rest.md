@@ -174,7 +174,7 @@ Saisie vocale : `POST /api/v1/transcriptions` (table seulement, phrase d'un joue
 conservé, « saturé » en 4 s au plus) : voir [transcription](transcription.md).
 
 Fournisseur local GPU (`local-image`, `local-speech`, `MEDIA_LOCAL_GPU_URL`), champs `voice_design`,
-`reference_asset_id`, `reference_text`, `seed` et repli de `provider: "default"` : voir [local-gpu](local-gpu.md).
+`reference_asset_id`, `reference_text`, `seed`, `emotion` et repli de `provider: "default"` : voir [local-gpu](local-gpu.md).
 
 Registre : fake-image/fake-speech disponibles sur sélection explicite. Images
 réelles : `openrouter-image`, clé `OPENROUTER_API_KEY`, liste CSV obligatoire
