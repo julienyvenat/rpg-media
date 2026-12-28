@@ -605,7 +605,7 @@ def test_backend_animates_in_a_separate_process_after_unloading(tmp_path, monkey
     card = Card()
     monkeypatch.setitem(sys.modules, "torch", card)
     backend = GpuBackend()
-    backend.kind, backend.model, backend.walls_model = "clone", object(), object()
+    backend.kind, backend.model, backend.walls_model = "design", object(), object()
     script = tmp_path / "fake_animate.py"
     script.write_text(
         "import json, pathlib, shutil, sys\n"
