@@ -31,7 +31,10 @@ utiliser une version périmée avec une nouvelle opération, retourne 409.
 propriétaire, provenance, coût et fichier restent inchangés.
 
 Les lectures de campagne REST/MCP relisent l'appartenance au hub avant
-filtrage, total et pagination. Un joueur, y compris le créateur de l'asset,
+filtrage, total et pagination. La lecture d'un asset précis (métadonnées,
+fichier, `get_asset`) ne relit que la campagne de cet asset, et seulement si le
+JWT l'ouvre déjà : une vérification au hub au plus, quel que soit le nombre de
+campagnes du jeton ; un asset personnel n'en demande aucune. Un joueur, y compris le créateur de l'asset,
 voit uniquement les assets révélés de sa campagne. Le propriétaire d'un asset
 personnel sans campagne conserve son accès privé. Le fichier demande son
 propre Bearer ; aucune URL ne contient de JWT. Réponses et erreurs privées sont

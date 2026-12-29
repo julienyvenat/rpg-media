@@ -12,6 +12,7 @@ from .observability import LOGGER
 from .jobs import JobError
 from .membership import CampaignNotAllocated
 from .models import Asset, VisibilityReceipt
+from .storage import may_read
 
 
 # Vérifications simultanées auprès du hub pour une lecture : assez pour un compte de 100 campagnes, sans l'inonder.
@@ -37,10 +38,13 @@ class AssetVisibility:
         except Exception:
             raise JobError('hub_unavailable') from None
 
-    async def read_actor(self, principal):
-        """Refresh campaign claims before filtering, counting and pagination."""
+    async def read_actor(self, principal, only=None):
+        """Refresh campaign claims before filtering, counting and pagination.
+
+        With ``only``, refresh just those campaigns: the actor keeps no other campaign, so it can only lose access."""
         result = deepcopy(principal)
-        claims = list(principal.get('campaigns', {}).items())
+        claims = [(campaign, role) for campaign, role in principal.get('campaigns', {}).items()
+                  if only is None or campaign in only]
         turns = asyncio.Semaphore(MEMBERSHIP_CHECKS)
 
         async def check(campaign):
@@ -67,9 +71,13 @@ class AssetVisibility:
         return result
 
     async def get(self, ident, principal):
-        actor = await self.read_actor(principal)
-        asset = self.store.get(ident, actor)
+        # Claims first: refreshing only narrows them, so an asset they do not open stays 404 without asking the hub.
+        asset = self.store.get(ident, principal)
         if asset is None:
+            raise HTTPException(404)
+        # Then the asset's own campaign only (YVE-512): one hub check per read, whatever the token carries.
+        actor = await self.read_actor(principal, {asset.campaign_ref})
+        if not may_read(asset, actor):
             raise HTTPException(404)
         return asset
 

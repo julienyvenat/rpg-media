@@ -5,6 +5,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from rpg_media.core.jobs import JobError
 from rpg_media.core.keep_alive import KeepAlive
 from rpg_media.core.membership import CampaignNotAllocated, HubMembership
 from rpg_media.core.visibility import MEMBERSHIP_CHECKS, AssetVisibility
+from .test_storage import png, settings  # noqa: F401  (fixtures)
 
 
 def principal(count):
@@ -106,3 +108,48 @@ def test_hub_connections_are_kept_between_checks_and_closed_at_shutdown(tmp_path
         http.shutdown()
         http.server_close()
     assert len(set(ports[:3])) == 1 and ports[3] != ports[0]
+
+
+def test_reading_one_asset_checks_only_its_campaign_with_the_same_refusals(settings, png):
+    """YVE-512 : lire un asset précis ne coûte plus une vérification par campagne du jeton."""
+    from fastapi import HTTPException
+    from rpg_media.core.storage import AssetStore
+    from .test_storage import metadata
+
+    store = AssetStore(settings)
+    hidden = store.create(png, **metadata(campaign_ref='campaign/7')).id.removeprefix('asset/')
+    revealed = store.create(png, **metadata(campaign_ref='campaign/7', revealed=True)).id.removeprefix('asset/')
+    elsewhere = store.create(png, **metadata(campaign_ref='campaign/elsewhere', revealed=True)).id.removeprefix('asset/')
+    personal = store.create(png, **metadata(campaign_ref=None, owner_sub='user/alice')).id.removeprefix('asset/')
+    seen, answer = [], {}
+
+    async def membership(actor, campaign):
+        seen.append(campaign)
+        result = answer.get(campaign, 'player')
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    reader = AssetVisibility(store, SimpleNamespace(membership=membership))
+
+    def read(ident, count):
+        seen.clear()
+        try:
+            return asyncio.run(reader.get(ident, {**principal(count), 'token_use': 'user'})).id
+        except HTTPException as error:
+            return error.status_code
+
+    for count in (10, 120):
+        assert read(revealed, count) == 'asset/' + revealed and seen == ['campaign/7']
+        assert read(hidden, count) == 404 and seen == []
+        assert read(elsewhere, count) == 404 and seen == []
+        assert read(personal, count) == 'asset/' + personal and seen == []
+        assert read(str(uuid4()), count) == 404 and seen == []
+    # Plus membre, rôle changé, non attribuée : 404 comme avant ; hub en panne : la lecture est refusée.
+    for current in (None, 'gm', CampaignNotAllocated()):
+        answer['campaign/7'] = current
+        assert read(revealed, 120) == 404 and seen == ['campaign/7']
+    answer['campaign/7'] = JobError('hub_unavailable')
+    with pytest.raises(JobError):
+        asyncio.run(reader.get(revealed, {**principal(120), 'token_use': 'user'}))
+    store.close()
