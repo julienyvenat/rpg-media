@@ -383,3 +383,24 @@ def test_expiry_keeps_the_lines_already_transcribed(recorder, settings):
         body = client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()
     assert body["status"] == "done" and body["error_code"] == "transcription_expired"
     assert [line["text"] for line in body["transcript"]["lines"]] == ["Déjà transcrit."] and audio_left(settings) == []
+
+
+def test_a_run_of_bad_pieces_between_good_ones_is_skipped(recorder, settings):
+    make, key, backend = recorder
+    count = []
+
+    def flaky(samples, lang, vocabulary):
+        count.append(1)
+        if 2 <= len(count) <= 4:
+            raise RuntimeError("model crashed")
+        return [{"start": 0, "text": f"Phrase {len(count)}."}]
+    backend.transcribe_segments = flaky
+    client, recordings = make()
+    pieces = [("user/alice", "Alice (Ysolde)", NOW + timedelta(seconds=i)) for i in range(5)]
+    with client:
+        ident = record(client, key, segments=pieces)
+        client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
+        assert run(recordings) is True
+        body = client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()
+    assert body["status"] == "done" and [line["text"] for line in body["transcript"]["lines"]] == ["Phrase 1.", "Phrase 5."]
+    assert audio_left(settings) == []

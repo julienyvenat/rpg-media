@@ -68,8 +68,8 @@ Vue :
 - La transcription avance **morceau par morceau** : chaque morceau transcrit range ses lignes et perd aussitôt son audio.
 - PC éteint ou serveur d'avant ce lot (404) : l'enregistrement repart en attente là où il en était ; nouvel essai une
   minute plus tard au plus tôt. Un morceau illisible (422) est sauté ; un morceau que le modèle n'arrive pas à transcrire
-  (500) aussi, mais seulement si le modèle marche sur d'autres morceaux : un PC en panne sur tout (aucun succès, ou trois
-  échecs de suite) laisse la séance en attente, audio compris.
+  (500) aussi, mais seulement si le modèle marche sur d'autres morceaux : un PC en panne sur tout (aucun succès dans la
+  passe) laisse la séance en attente, audio compris.
 - Un redémarrage pendant une transcription la remet en attente ; une transcription sans progrès depuis une heure aussi.
   Au démarrage, tout dossier d'audio sans enregistrement en cours est effacé.
 - Le journal ne porte que `session_transcribed` (campagne, nombre de lignes) ; jamais l'audio ni le texte.

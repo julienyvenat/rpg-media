@@ -320,9 +320,9 @@ class SessionRecordings:
     async def transcribe(self, found: SessionRecording) -> bool:
         """Morceau par morceau : chaque morceau transcrit range ses lignes et perd aussitôt son audio ; une reprise
         repart du suivant. Un morceau illisible est sauté ; un morceau que le modèle n'arrive pas à transcrire aussi,
-        mais seulement si le modèle marche sur les autres : un PC en panne sur tout (trois échecs de suite, ou aucun
-        succès) laisse la séance en attente, audio compris. Faux si l'enregistrement a été effacé entre-temps."""
-        worked, failed, row = False, [], 0
+        mais seulement si le modèle a marché sur un autre pendant la passe : un PC en panne sur tout (aucun succès)
+        laisse la séance en attente, audio compris. Faux si l'enregistrement a été effacé entre-temps."""
+        worked, failed = False, []
         for segment in await asyncio.to_thread(self.segments, found.id):
             audio = await asyncio.to_thread((self.folder(found.id) / str(segment.id)).read_bytes)
             lines = []
@@ -330,17 +330,14 @@ class SessionRecordings:
                 result = await self.transcriber.transcribe_session(audio, found.lang, found.vocabulary)
             except ProviderError as error:
                 if error.code == "transcription_failed":
-                    failed.append(segment.id)
-                    row += 1
-                    if row >= 3:
-                        raise ProviderError("transcription_unavailable") from None
+                    failed.append(segment.id)  # décidé en fin de passe, selon que le modèle marche sur les autres
                     continue
                 if error.code not in ("audio_invalid", "audio_too_long", "audio_too_large"):
                     raise
                 result = None
             del audio
             if result is not None:
-                worked, row = True, 0
+                worked = True
                 start = aware(segment.started_at)
                 lines = [{"at": (start + timedelta(seconds=part.start)).isoformat(), "speaker_sub": segment.speaker_sub,
                           "speaker": segment.speaker + (f" — voix {part.voice}" if part.voice else ""), "text": part.text}
