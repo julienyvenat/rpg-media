@@ -33,14 +33,22 @@ nul, clé `cloudflare-image`, activée par `CLOUDFLARE_ACCOUNT_ID` et
 `CLOUDFLARE_API_TOKEN` (jeton limité à Workers AI). Le corps est en
 multipart (`prompt`, `width`, `height`, `seed`), la réponse donne l'image en
 base64. Un portrait coûte 104,20 neurons par mégapixel, un mégapixel au moins
-(110 pour 1024×1024). La file compte les neurons par jour UTC
-(`CloudflareNeurons`) sous `MEDIA_CLOUDFLARE_DAILY_NEURONS` (10 000 par défaut,
-le quota gratuit) et réserve le tarif avant chaque appel. `provider: "default"`
-choisit Cloudflare tant que le quota du jour le permet, puis le PC local ; sans
-PC, la soumission est refusée par `daily_quota_exhausted` (429,
-`rate_limited`) jusqu'à 00:00 UTC. Un refus de Cloudflare pour quota épuisé
-(erreur 4006) porte le compteur du jour au quota : plus aucun appel avant le
-lendemain. Aucune relance automatique.
+(110 pour 1024×1024), aux trois formats déclarés seulement. La file compte
+les neurons par jour UTC (`CloudflareNeurons`) sous
+`MEDIA_CLOUDFLARE_DAILY_NEURONS` (10 000 par défaut, le quota gratuit, refusé
+au-delà) et réserve le tarif avant chaque appel ; un appel parti n'est jamais
+rendu au quota, même en échec. Pour un **portrait**, `provider: "default"`
+choisit Cloudflare tant que le quota du jour, moins les portraits Cloudflare
+encore en file, le permet, puis le PC local ; sans PC, la soumission est
+refusée par `daily_quota_exhausted` (429, `rate_limited`) jusqu'à 00:00 UTC.
+Les autres types d'image gardent le PC local puis OpenRouter. Un refus de
+Cloudflare pour quota épuisé (erreur 4006) porte le compteur du jour au quota :
+plus aucun appel avant le lendemain. Aucune relance automatique. Le compte
+doit rester sur le plan **Workers Free** avec un jeton dédié : sur un plan
+payant, Cloudflare facturerait un dépassement au lieu de le refuser. Comme pour
+le PC local, le fournisseur choisi entre dans l'empreinte : la même demande,
+servie un autre jour par un autre fournisseur, donne une nouvelle image ; les
+appelants gardent l'`asset_id` obtenu.
 
 Les adaptateurs payants n'inventent aucun coût : estimation et coût réel
 inconnus restent `None`. Le worker doit les refuser sous budget nul et refuser

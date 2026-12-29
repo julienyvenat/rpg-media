@@ -108,6 +108,21 @@ def test_registry_enables_cloudflare_only_with_both_secrets(monkeypatch):
     assert isinstance(provider, CloudflareImageProvider) and provider.daily_neurons == 10000
     monkeypatch.setenv("MEDIA_CLOUDFLARE_DAILY_NEURONS", "9000")
     assert configured_providers()["cloudflare-image"].daily_neurons == 9000
+    monkeypatch.setenv("MEDIA_CLOUDFLARE_DAILY_NEURONS", "10001")  # au-delà du gratuit : refusé au démarrage
+    with pytest.raises(ProviderError, match="provider_not_configured"):
+        configured_providers()
+
+
+def test_oversized_reply_and_unsupported_size_are_refused():
+    huge = httpx.Response(200, content=b"x" * (2 * 1024 + 1))
+    with pytest.raises(ProviderError, match="provider_response_too_large"):
+        provider = Cloudflare(huge).provider()
+        provider.max_bytes = 1024
+        run(provider.generate(request()))
+    cloudflare = Cloudflare()
+    with pytest.raises(ProviderError, match="unsupported_format"):
+        run(cloudflare.provider().generate(request(size=2048)))
+    assert cloudflare.requests == []
 
 
 def queue(store, cloudflare, gpu=None, daily=10000):
@@ -153,16 +168,32 @@ def test_spent_quota_falls_back_to_the_local_pc_then_refuses_until_the_next_utc_
     assert run(media.submit(seed(4), OWNER)).request["provider"] == "cloudflare-image"
 
 
+def test_queued_portraits_count_against_the_quota(store, monkeypatch):
+    monkeypatch.setattr(jobs_module, "utc_day", lambda: "2026-12-29")
+    media = queue(store, Cloudflare(), Gpu(), daily=250)
+    providers = [run(media.submit(seed(value), OWNER)).request["provider"] for value in (1, 2, 3)]
+    assert providers == ["cloudflare-image", "cloudflare-image", "local-image"]  # rien n'a encore tourné
+
+
 def test_quota_spent_between_submission_and_run_fails_without_calling(store, monkeypatch):
     monkeypatch.setattr(jobs_module, "utc_day", lambda: "2026-12-29")
     cloudflare = Cloudflare()
     media = queue(store, cloudflare, daily=250)
-    first, second, third = (run(media.submit(seed(value), OWNER)) for value in (1, 2, 3))
-    assert {job.request["provider"] for job in (first, second, third)} == {"cloudflare-image"}
-    for _ in range(3):
-        run(media.run_one())
-    assert media.get(third.id.removeprefix("job/"), OWNER).error_code == "daily_quota_exhausted"
-    assert len(cloudflare.requests) == 2 and ledger(store) == {"2026-12-29": 220}
+    job = run(media.submit(PORTRAIT, OWNER))
+    with Session(store.engine) as session:  # un autre usage du compte a pris le quota entre-temps
+        session.add(CloudflareNeurons(day="2026-12-29", neurons=200))
+        session.commit()
+    run(media.run_one())
+    assert media.get(job.id.removeprefix("job/"), OWNER).error_code == "daily_quota_exhausted"
+    assert cloudflare.requests == [] and ledger(store) == {"2026-12-29": 200}
+
+
+def test_only_portraits_go_to_cloudflare(store, monkeypatch):
+    monkeypatch.setattr(jobs_module, "utc_day", lambda: "2026-12-29")
+    media = queue(store, Cloudflare(), Gpu())
+    scene = Generation(image={"type": "scene", "prompt": "harbour", "width": 1536, "height": 1024, "seed": 1},
+                       provider="default", campaign_ref="campaign/alpha")
+    assert run(media.submit(scene, OWNER)).request["provider"] == "local-image"
 
 
 def test_cloudflare_refusal_marks_the_day_as_spent(store, monkeypatch):

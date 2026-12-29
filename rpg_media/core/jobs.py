@@ -28,7 +28,7 @@ from rpg_media.providers.local_gpu import LocalGpu, LocalImageProvider, LocalMus
 from rpg_media.providers.music import MusicProvider, MusicRequest
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
-from .observability import CONTEXT, begin, bind, current_request_id
+from .observability import CONTEXT, LOGGER, begin, bind, current_request_id
 from .game_activity import GameActivity
 from .sante import AI_PROVIDERS
 from .models import Asset, BudgetReservation, CampaignMediaPolicy, CloudflareNeurons, Job, LiveSpeechSpend
@@ -474,10 +474,13 @@ class JobQueue:
             await self.approved_speech_provider(model)
             return generation.model_copy(update={'provider': speech_provider_key(model), 'model': model})
         if generation.provider == "default":
-            # YVE-495 : Cloudflare (gratuit) tant que le quota du jour le permet, puis le PC local ; Cloudflare configuré
-            # et épuisé sans PC : refus clair jusqu'à 00:00 UTC, jamais un autre fournisseur.
+            # YVE-495 : un portrait va à Cloudflare (gratuit) tant que le quota du jour le permet, puis au PC local ;
+            # Cloudflare configuré et épuisé sans PC : refus clair jusqu'à 00:00 UTC, jamais un autre fournisseur.
             cloudflare = self.providers.get("cloudflare-image")
-            cloudflare = cloudflare if isinstance(cloudflare, CloudflareImageProvider) and generation.model is None else None
+            image = generation.image
+            if not (isinstance(cloudflare, CloudflareImageProvider) and generation.model is None and image.type == "portrait"
+                    and (image.width, image.height) in cloudflare.supported_sizes):
+                cloudflare = None
             if cloudflare is not None and await asyncio.to_thread(self.neurons_left, cloudflare) >= cloudflare.neurons(generation.image):
                 return generation.model_copy(update={"provider": "cloudflare-image"})
             local = self.providers.get("local-image")
@@ -1057,7 +1060,10 @@ class JobQueue:
             raise
         except (JobError,ProviderError) as exc:
             if exc.code == "daily_quota_exhausted" and isinstance(provider, CloudflareImageProvider) and sent:
-                await asyncio.to_thread(self.exhaust_neurons, provider)
+                try:
+                    await asyncio.to_thread(self.exhaust_neurons, provider)
+                except Exception:
+                    LOGGER.warning("cloudflare quota not recorded")  # le job doit quand même se terminer
             charge = getattr(exc, 'known_cost_usd', getattr(exc, 'cost_amount', None))
             final = getattr(exc, 'cost_is_final', True) and exc.code != 'cost_unknown'
             observation = getattr(exc, 'observed_cost_usd', charge if not final else None)
@@ -1077,9 +1083,14 @@ class JobQueue:
         return True
 
     def neurons_left(self, provider):
+        """Quota du jour moins les neurons réservés et ceux des portraits Cloudflare encore en file (réservés à leur
+        exécution) : une rafale de soumissions ne part pas toute à Cloudflare quand le PC peut en prendre une partie."""
         with Session(self.store.engine) as session:
             row = session.get(CloudflareNeurons, utc_day())
-            return provider.daily_neurons - (row.neurons if row else 0)
+            queued = session.exec(select(Job.request).where(Job.status == "queued")).all()
+            waiting = sum(provider.neurons(ImageRequest.model_validate(request["image"])) for request in queued
+                          if request.get("provider") == "cloudflare-image")
+            return provider.daily_neurons - (row.neurons if row else 0) - waiting
 
     def reserve_neurons(self, provider, request):
         """Réserve le tarif du portrait sur le quota gratuit du jour, avant l'appel ; refus sans appel au-delà."""
