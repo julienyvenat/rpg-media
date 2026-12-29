@@ -24,7 +24,8 @@ COMFY_HOME = os.environ.get("GPU_COMFY_HOME", "/opt/comfyui")
 COMFY_PORT = int(os.environ.get("GPU_COMFY_PORT", "8188"))
 # Démarrage de ComfyUI (quelques secondes) et calcul d'un portrait (chargement des poids compris : 70 s au banc).
 START_TIMEOUT = float(os.environ.get("GPU_COMFY_START_TIMEOUT", "300"))
-IMAGE_TIMEOUT = float(os.environ.get("GPU_IMAGE_TIMEOUT", "900"))
+# Sous le délai de rpg-media (MEDIA_LOCAL_GPU_TIMEOUT, 600 s) : un calcul abandonné par le client ne garde pas la carte.
+IMAGE_TIMEOUT = float(os.environ.get("GPU_IMAGE_TIMEOUT", "540"))
 # Poids déjà téléchargés par le banc (volume rpg-gpu-bench_hf-cache, lu seulement), sinon le cache du serveur.
 BENCH_HUB = os.environ.get("GPU_BENCH_HF_HUB", "/bench-cache/huggingface/hub")
 STEPS = 4  # modèle distillé
@@ -90,14 +91,22 @@ class ComfyServer:
         output, inputs = Path(self.folder.name) / "sortie", Path(self.folder.name) / "entree"
         output.mkdir()
         inputs.mkdir()
-        self.output, self.log = output, Path(self.folder.name) / "comfyui.log"
+        self.output, self.log, self.process = output, Path(self.folder.name) / "comfyui.log", None
         # Cache classique : un même prompt ne réencode pas son texte. Groupe de processus à part : tué en entier. Sa
         # sortie va dans un fichier temporaire (un tuyau plein le bloquerait), lu seulement pour nommer une exception.
-        with self.log.open("w") as log:
+        try:
+            log = self.log.open("w")
             self.process = subprocess.Popen(
+                # Sans métadonnées : ComfyUI écrirait la recette, prompt compris, dans le PNG.
                 [python, "main.py", "--listen", "127.0.0.1", "--port", str(port), "--cache-classic", "--disable-auto-launch",
+                 "--disable-metadata",
                  "--output-directory", str(output), "--input-directory", str(inputs), "--database-url", "sqlite:///:memory:"],
                 cwd=self.home, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        except BaseException:
+            self.folder.cleanup()
+            raise
+        finally:
+            log.close()
         deadline = time.monotonic() + START_TIMEOUT
         while True:
             if self.process.poll() is not None:
@@ -107,14 +116,26 @@ class ComfyServer:
                 raise RuntimeError("comfyui did not start")
             try:
                 urllib.request.urlopen(self.url + "/system_stats", timeout=5).read()
-                break
+                if self.process.poll() is None:  # pas un ComfyUI orphelin qui tiendrait encore le port
+                    break
             except OSError:
                 if time.monotonic() > deadline:
                     self.stop()
                     raise RuntimeError("comfyui did not start") from None
                 time.sleep(1)
 
+    def alive(self) -> bool:
+        return self.process.poll() is None
+
     def image(self, prompt: str, width: int, height: int, seed: int) -> bytes:
+        try:
+            return self.draw(prompt, width, height, seed)
+        except BaseException:
+            if not self.alive():
+                self.stop()  # mort en cours de calcul : le backend le relancera au portrait suivant
+            raise
+
+    def draw(self, prompt: str, width: int, height: int, seed: int) -> bytes:
         prefix = f"portrait-{seed}-{time.monotonic_ns()}"
         body = json.dumps({"prompt": workflow(prompt, width, height, seed, prefix)}).encode()
         request = urllib.request.Request(self.url + "/prompt", data=body, headers={"Content-Type": "application/json"})
@@ -134,7 +155,10 @@ class ComfyServer:
                 kinds = [m[1].get("exception_type") for m in status.get("messages", []) if m[0] == "execution_error"]
                 LOG.error("comfyui failed (%s)", ", ".join(str(k) for k in kinds) or "unknown")
                 raise RuntimeError("comfyui failed")
-            if self.process.poll() is not None or time.monotonic() > deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError("comfyui did not finish")
+            if time.monotonic() > deadline:
+                self.stop()  # le calcul abandonné ne garde pas la carte
                 raise RuntimeError("comfyui did not finish")
             time.sleep(0.5)
         picture = next(item for node in entry["outputs"].values() for item in node.get("images", []))
@@ -146,7 +170,7 @@ class ComfyServer:
 
     def stop(self) -> None:
         """Rend la carte : ComfyUI et ses enfants sont arrêtés, puis tués s'ils traînent."""
-        if self.process.poll() is None:
+        if self.process is not None and self.process.poll() is None:
             try:
                 os.killpg(self.process.pid, signal.SIGTERM)
                 self.process.wait(timeout=30)

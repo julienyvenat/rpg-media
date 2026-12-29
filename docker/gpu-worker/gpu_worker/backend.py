@@ -153,7 +153,7 @@ class GpuBackend:
         return " ".join(segment.text.strip() for segment in segments).strip()  # le générateur fait le calcul
 
     def load(self, kind):
-        if self.kind == kind:
+        if self.kind == kind and (kind != "image" or self.model.alive()):
             return self.model
         import torch
 

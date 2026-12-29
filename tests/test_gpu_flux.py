@@ -21,11 +21,11 @@ FAKE_COMFY = textwrap.dedent('''
     p = argparse.ArgumentParser()
     for flag in ("--listen", "--port", "--output-directory", "--input-directory", "--database-url"):
         p.add_argument(flag)
-    for flag in ("--cache-classic", "--disable-auto-launch"):
+    for flag in ("--cache-classic", "--disable-auto-launch", "--disable-metadata"):
         p.add_argument(flag, action="store_true")
     args = p.parse_args()
-    if not args.cache_classic:
-        sys.exit("cache classique attendu")
+    if not (args.cache_classic and args.disable_metadata):
+        sys.exit("cache classique et PNG sans métadonnées attendus")
     Path("calls.txt").open("a").write(" ".join(sys.argv[1:]) + "\\n")
     history = {}
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -134,11 +134,31 @@ def test_comfy_failure_names_the_exception_but_never_the_prompt(comfy, caplog):
     assert "torch.OutOfMemoryError" in caplog.text
 
 
-def test_comfy_that_does_not_start_is_reported(tmp_path):
+def test_comfy_that_does_not_start_is_reported(tmp_path, caplog):
     (tmp_path / "main.py").write_text("import sys\nraise SystemExit('Traceback\\nValueError: SECRET prompt')")
     download, _ = fake_download(tmp_path / "hf")
     with pytest.raises(RuntimeError, match="comfyui did not start"):
         flux.ComfyServer(python=sys.executable, home=str(tmp_path), port=free_port(), download=download)
+    assert "ValueError" in caplog.text and "SECRET" not in caplog.text
+
+
+def test_comfy_killed_between_portraits_is_restarted(comfy, monkeypatch):
+    """Tué (mémoire vive pleine…) : le portrait suivant relance ComfyUI au lieu d'échouer jusqu'au prochain déchargement."""
+    import os
+    import signal
+    real = flux.ComfyServer
+    monkeypatch.setattr(flux, "ComfyServer", lambda: real(python=sys.executable, home=str(comfy.home), port=free_port(),
+                                                          download=fake_download(comfy.home.parent / "hf")[0]))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=types.SimpleNamespace(empty_cache=lambda: None)))
+    backend = GpuBackend()
+    try:
+        backend.image("dwarf", 1024, 1024, 1)
+        first = backend.model
+        os.killpg(first.process.pid, signal.SIGKILL)
+        first.process.wait()
+        assert backend.image("dwarf", 1024, 1024, 2).startswith(b"\x89PNG") and backend.model is not first
+    finally:
+        backend.unload()
 
 
 def test_backend_keeps_comfy_between_images_and_stops_it_for_the_voice(monkeypatch):
@@ -147,6 +167,9 @@ def test_backend_keeps_comfy_between_images_and_stops_it_for_the_voice(monkeypat
     class Server:
         def __init__(self):
             events.append("start")
+
+        def alive(self):
+            return True
 
         def image(self, prompt, width, height, seed):
             events.append(("image", prompt, width, height, seed))
