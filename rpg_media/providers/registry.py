@@ -1,7 +1,7 @@
 from decimal import Decimal
 import os
 
-from .images import FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
+from .images import CloudflareImageProvider, FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
 from .transcription import FakeTranscriber, LocalTranscriber, OpenRouterTranscriber
@@ -66,6 +66,12 @@ def configured_providers():
         providers["local-music"] = LocalMusicProvider(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_MUSIC_TIMEOUT", "1800")))
         # Portrait animé (ID-14) : environ 12 s de calcul par seconde de réplique, chargement compris.
         providers["local-animation"] = LocalAnimationProvider(url=gpu, timeout=float(os.environ.get("MEDIA_LOCAL_GPU_ANIMATION_TIMEOUT", "1800")))
+    # Portraits FLUX.2 klein (YVE-495) : offre gratuite de Cloudflare Workers AI, préférée par `default` tant que le
+    # quota de neurons du jour le permet (10 000 par jour, remis à zéro à 00:00 UTC).
+    account, token = os.environ.get("CLOUDFLARE_ACCOUNT_ID"), os.environ.get("CLOUDFLARE_API_TOKEN")
+    if account and token:
+        providers["cloudflare-image"] = CloudflareImageProvider(account_id=account, api_token=token,
+            daily_neurons=int(os.environ.get("MEDIA_CLOUDFLARE_DAILY_NEURONS", "10000")))
     # Paid option (VOX-5): off unless enabled explicitly; MEDIA_BUDGET_EUR (default 0) still bounds every call.
     enabled = os.environ.get("MEDIA_OPENAI_SPEECH_ENABLED", "false")
     if enabled not in ("true", "false"):

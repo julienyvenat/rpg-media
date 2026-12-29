@@ -9,6 +9,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import math
 from math import gcd
 import re
 import socket
@@ -322,6 +323,73 @@ class GeminiImageProvider(RemoteImageProvider):
             if part["mimeType"] not in ("image/png","image/jpeg"):
                 raise ProviderError("unsupported_format")
             return ImageResult(finish_image(self.decoded(part["data"]),request),"image/png",self.name,self.model,None)
+        except ProviderError:
+            raise
+        except Exception:
+            raise ProviderError("invalid_provider_response") from None
+
+
+CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
+
+
+def cloudflare_neurons(width, height):
+    """Neurons facturés par Workers AI pour un portrait FLUX.2 klein 4B : 104,20 par mégapixel de sortie, un au moins."""
+    return math.ceil(max(1, width*height/1e6)*104.20)
+
+
+class CloudflareImageProvider(RemoteImageProvider):
+    """FLUX.2 klein 4B sur l'offre gratuite de Workers AI (YVE-495) : coût nul, borné par le quota de neurons du jour,
+    que la file de jobs compte (`CloudflareNeurons`) avant chaque appel. Cloudflare remet le quota à zéro à 00:00 UTC."""
+    name = "cloudflare"
+    estimated_cost = Decimal("0")
+
+    def __init__(self, *, account_id: str, api_token: str, daily_neurons: int = 10000, transport=None):
+        # Jamais au-delà de l'allocation gratuite : sur un compte Workers Paid, le dépassement serait facturé.
+        if not re.fullmatch(r"[a-f0-9]{32}", account_id or "") or not 0 < daily_neurons <= 10000:
+            raise ProviderError("provider_not_configured")
+        super().__init__(model="flux-2-klein-4b", api_key=api_token, transport=transport)
+        self.model, self.account_id, self.daily_neurons = CLOUDFLARE_MODEL, account_id, daily_neurons
+
+    def cost_upper_bound(self, request):
+        return Decimal("0")
+
+    def neurons(self, request):
+        return cloudflare_neurons(request.width, request.height)
+
+    async def generate(self, request):
+        self.validate_format(request)
+        url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/{self.model}"
+        # Le modèle n'accepte que du multipart/form-data, valeurs en texte.
+        fields = {"prompt": request.prompt, "width": str(request.width), "height": str(request.height)}
+        if request.seed is not None:
+            fields["seed"] = str(request.seed)
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=60, follow_redirects=False, trust_env=False) as client:
+                async with client.stream("POST", url, headers={"Authorization": "Bearer "+self.api_key},
+                                         files={name: (None, value) for name, value in fields.items()},
+                                         extensions=THIRD_PARTY) as response:
+                    output = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        output.extend(chunk)
+                        if len(output) > self.max_bytes*2:
+                            raise ProviderError("provider_response_too_large")
+            if response.status_code != 200:
+                try:
+                    codes = {error.get("code") for error in json.loads(output).get("errors") or ()}
+                except Exception:
+                    codes = set()
+                if 4006 in codes:  # allocation gratuite du jour épuisée
+                    raise ProviderError("daily_quota_exhausted")
+                if response.status_code == 429:
+                    raise ProviderError("provider_rate_limited")
+                if response.status_code in (401, 403):
+                    raise ProviderError("provider_unauthorized")
+                raise ProviderError()
+            result = json.loads(output)
+            if result.get("success") is not True:
+                raise ProviderError("invalid_provider_response")
+            content = self.decoded(result["result"]["image"])
+            return ImageResult(finish_image(content, request), "image/png", self.name, self.model, Decimal("0"))
         except ProviderError:
             raise
         except Exception:

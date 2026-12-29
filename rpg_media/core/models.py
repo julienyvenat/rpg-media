@@ -77,3 +77,10 @@ class LiveSpeechSpend(SQLModel, table=True):
     characters: int
     estimated_eur_micros: int
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class CloudflareNeurons(SQLModel, table=True):  # type: ignore[call-arg]  # fausse alerte connue de SQLModel
+    """Neurons Workers AI réservés par jour UTC (YVE-495) : chaque portrait Cloudflare réserve son tarif avant l'appel,
+    sous le quota gratuit du jour ; un refus de Cloudflare pour quota épuisé porte le jour à ce quota."""
+    day: str = Field(primary_key=True)
+    neurons: int = 0
