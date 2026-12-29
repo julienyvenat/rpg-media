@@ -319,24 +319,38 @@ class SessionRecordings:
 
     async def transcribe(self, found: SessionRecording) -> bool:
         """Morceau par morceau : chaque morceau transcrit range ses lignes et perd aussitôt son audio ; une reprise
-        repart du suivant. Un morceau illisible ou que le modèle n'arrive pas à transcrire est sauté, jamais toute la
-        séance. Faux si l'enregistrement a été effacé entre-temps."""
+        repart du suivant. Un morceau illisible est sauté ; un morceau que le modèle n'arrive pas à transcrire aussi,
+        mais seulement si le modèle marche sur les autres : un PC en panne sur tout (trois échecs de suite, ou aucun
+        succès) laisse la séance en attente, audio compris. Faux si l'enregistrement a été effacé entre-temps."""
+        worked, failed, row = False, [], 0
         for segment in await asyncio.to_thread(self.segments, found.id):
             audio = await asyncio.to_thread((self.folder(found.id) / str(segment.id)).read_bytes)
             lines = []
             try:
                 result = await self.transcriber.transcribe_session(audio, found.lang, found.vocabulary)
             except ProviderError as error:
-                if error.code not in ("audio_invalid", "audio_too_long", "audio_too_large", "transcription_failed"):
+                if error.code == "transcription_failed":
+                    failed.append(segment.id)
+                    row += 1
+                    if row >= 3:
+                        raise ProviderError("transcription_unavailable") from None
+                    continue
+                if error.code not in ("audio_invalid", "audio_too_long", "audio_too_large"):
                     raise
                 result = None
             del audio
             if result is not None:
+                worked, row = True, 0
                 start = aware(segment.started_at)
                 lines = [{"at": (start + timedelta(seconds=part.start)).isoformat(), "speaker_sub": segment.speaker_sub,
                           "speaker": segment.speaker + (f" — voix {part.voice}" if part.voice else ""), "text": part.text}
                          for part in result.parts if part.text]
             if not await asyncio.to_thread(self.save_piece, found, segment.id, lines, result):
+                return False
+        if failed and not worked:
+            raise ProviderError("transcription_unavailable")
+        for segment_id in failed:  # le modèle marche : ces morceaux-là sont sautés
+            if not await asyncio.to_thread(self.save_piece, found, segment_id, [], None):
                 return False
         return True
 
@@ -369,8 +383,10 @@ class SessionRecordings:
             found = session.get(SessionRecording, ident)
             if found is not None:
                 now = datetime.now(timezone.utc)
-                found.status, found.error_code, found.updated_at = ("failed" if error else "done"), error, now
-                if error:
+                partial = bool((found.transcript or {}).get("lines"))
+                # Expirée en cours de route : le texte déjà fait reste (« done », avec la raison), seul l'audio part.
+                found.status, found.error_code, found.updated_at = ("failed" if error and not partial else "done"), error, now
+                if error and not partial:
                     found.transcript, found.transcribed_at = None, None
                 else:
                     transcript = dict(found.transcript or {"lang": found.lang, "provider": None, "model": None, "lines": []})

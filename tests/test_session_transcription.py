@@ -341,11 +341,45 @@ def test_restart_resumes_interrupted_work_and_erases_orphan_audio(recorder, sett
 def test_a_refusal_during_the_transcription_stops_it(recorder, settings):
     make, key, _ = recorder
     client, recordings = make(session_transcriber=FakeTranscriber())
+
+    class Refused(FakeTranscriber):
+        async def transcribe_session(self, audio, lang, vocabulary):
+            recordings.forget(found.id)  # un joueur refuse pendant que la nuit transcrit
+            return await super().transcribe_session(audio, lang, vocabulary)
     with client:
         ident = record(client, key)
         client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
         found = recordings.find(ident)
-        recordings.forget(found.id)
-        asyncio.run(recordings.transcribe(found))
+        recordings.transcriber = Refused()
+        assert asyncio.run(recordings.transcribe(found)) is False
         recordings.finish(found.id, None)  # la fin d'une transcription déjà lancée ne recrée rien
     assert recordings.find(ident) is None and audio_left(settings) == []
+
+
+def test_a_pc_failing_on_everything_keeps_the_session_waiting(recorder, settings):
+    make, key, backend = recorder
+
+    def crash(samples, lang, vocabulary):
+        raise RuntimeError("cuda broken")
+    backend.transcribe_segments = crash
+    client, recordings = make()
+    with client:
+        ident = record(client, key)
+        client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
+        assert run(recordings) is False
+    assert recordings.find(ident).status == "pending" and len(audio_left(settings)) == 2
+
+
+def test_expiry_keeps_the_lines_already_transcribed(recorder, settings):
+    make, key, _ = recorder
+    client, recordings = make(session_transcriber=FakeTranscriber())
+    with client:
+        ident = record(client, key)
+        found = recordings.find(ident)
+        first = recordings.segments(found.id)[0]
+        recordings.save_piece(found, first.id, [{"at": NOW.isoformat(), "speaker_sub": "user/gm", "speaker": "Salon",
+                                                 "text": "Déjà transcrit."}], None)
+        recordings.finish(found.id, "transcription_expired")
+        body = client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()
+    assert body["status"] == "done" and body["error_code"] == "transcription_expired"
+    assert [line["text"] for line in body["transcript"]["lines"]] == ["Déjà transcrit."] and audio_left(settings) == []

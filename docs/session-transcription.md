@@ -63,11 +63,13 @@ Vue :
 - Un enregistrement oublié (table redémarrée, aucun morceau depuis `MEDIA_RECORDING_IDLE_HOURS`, 6 h) est fermé et
   transcrit comme les autres.
 - Un enregistrement jamais transcrit (PC absent, modèle en échec) perd son audio après `MEDIA_RECORDING_KEEP_DAYS`
-  (7 jours) : `failed` / `transcription_expired`, sans texte. L'audio ne reste jamais indéfiniment sur le disque.
+  (7 jours) : `failed` / `transcription_expired`, sans texte ; si une partie était déjà transcrite, ce texte reste
+  (`done`, `error_code: transcription_expired`). L'audio ne reste jamais indéfiniment sur le disque.
 - La transcription avance **morceau par morceau** : chaque morceau transcrit range ses lignes et perd aussitôt son audio.
 - PC éteint ou serveur d'avant ce lot (404) : l'enregistrement repart en attente là où il en était ; nouvel essai une
-  minute plus tard au plus tôt. Un morceau illisible (422) ou que le modèle n'arrive pas à transcrire (500) est sauté,
-  jamais toute la séance.
+  minute plus tard au plus tôt. Un morceau illisible (422) est sauté ; un morceau que le modèle n'arrive pas à transcrire
+  (500) aussi, mais seulement si le modèle marche sur d'autres morceaux : un PC en panne sur tout (aucun succès, ou trois
+  échecs de suite) laisse la séance en attente, audio compris.
 - Un redémarrage pendant une transcription la remet en attente ; une transcription sans progrès depuis une heure aussi.
   Au démarrage, tout dossier d'audio sans enregistrement en cours est effacé.
 - Le journal ne porte que `session_transcribed` (campagne, nombre de lignes) ; jamais l'audio ni le texte.
