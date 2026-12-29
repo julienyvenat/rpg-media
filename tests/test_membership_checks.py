@@ -152,4 +152,13 @@ def test_reading_one_asset_checks_only_its_campaign_with_the_same_refusals(setti
     answer['campaign/7'] = JobError('hub_unavailable')
     with pytest.raises(JobError):
         asyncio.run(reader.get(revealed, {**principal(120), 'token_use': 'user'}))
+    # Asset de préparation : le service de préparation le lit sans le hub ; un service de campagne, jamais.
+    prepared = store.create(png, **metadata(campaign_ref=None, owner_sub='service/codex',
+                                            generation_parameters={'preparation': True})).id.removeprefix('asset/')
+    services = {'sub': 'service/codex', 'token_use': 'service', 'campaigns': {'campaign/7': 'gm'}}
+    seen.clear()
+    assert asyncio.run(reader.get(prepared, {**services, 'scope': ['media:prepare']})).id == 'asset/' + prepared
+    with pytest.raises(HTTPException):
+        asyncio.run(reader.get(prepared, {**services, 'sub': 'service/table', 'scope': ['media:read']}))
+    assert seen == []
     store.close()

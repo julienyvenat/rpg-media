@@ -34,8 +34,10 @@ Les lectures de campagne REST/MCP relisent l'appartenance au hub avant
 filtrage, total et pagination. La lecture d'un asset précis (métadonnées,
 fichier, `get_asset`) ne relit que la campagne de cet asset, et seulement si le
 JWT l'ouvre déjà : une vérification au hub au plus, quel que soit le nombre de
-campagnes du jeton ; un asset personnel n'en demande aucune. Un joueur, y compris le créateur de l'asset,
-voit uniquement les assets révélés de sa campagne. Le propriétaire d'un asset
+campagnes du jeton ; un asset personnel n'en demande aucune. Conséquence
+acceptée : pendant une panne du hub, un ancien membre au JWT encore valide
+distingue 503 (asset que son jeton ouvrait) et 404 ; il lui faut l'UUID. Un
+joueur, y compris le créateur de l'asset, voit uniquement les assets révélés de sa campagne. Le propriétaire d'un asset
 personnel sans campagne conserve son accès privé. Le fichier demande son
 propre Bearer ; aucune URL ne contient de JWT. Réponses et erreurs privées sont
 `no-store`. Une requête conditionnelle ETag n'obtient un 304 qu'après les
