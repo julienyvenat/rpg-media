@@ -64,7 +64,9 @@ def test_publication_retry_mcp_revoke_and_current_authority(rest,png):
     async def unavailable(*args): raise JobError('hub_unavailable')
     client.app.state.queue.membership=unavailable
     assert client.patch(path+'/visibility',headers=gm,json=body).status_code==503
-    assert client.get(path,headers=player).status_code==503
+    assert client.get(path,headers=headers(key,sub='user/gm',role='gm')).status_code==503
+    # Asset révoqué : le jeton du joueur ne l'ouvre pas, refus sans demander au hub (YVE-512).
+    assert client.get(path,headers=player).status_code==404
 
 
 def test_concurrency_receipt_and_restart(rest):
