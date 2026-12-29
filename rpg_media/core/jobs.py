@@ -20,17 +20,18 @@ from sqlalchemy import func, text, inspect
 from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.animation import MAX_SECONDS as ANIMATION_MAX_SECONDS, AnimationProvider, AnimationRequest, validate_video
-from rpg_media.providers.images import FakeImageProvider, ImageProvider, ImageRequest, OpenRouterImageProvider, ProviderError
+from rpg_media.providers.images import (CloudflareImageProvider, FakeImageProvider, ImageProvider, ImageRequest,
+                                        OpenRouterImageProvider, ProviderError)
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.local_gpu import LocalGpu, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider
 from rpg_media.providers.music import MusicProvider, MusicRequest
 from rpg_media.providers.speech import FakeSpeechProvider, SpeechProvider, SpeechRequest, VoiceCatalog, split_text, validate_audio
 from rpg_media.providers.sound_banks import SoundBank, SoundRequest
-from .observability import CONTEXT, begin, bind, current_request_id
+from .observability import CONTEXT, LOGGER, begin, bind, current_request_id
 from .game_activity import GameActivity
 from .sante import AI_PROVIDERS
-from .models import Asset, BudgetReservation, CampaignMediaPolicy, Job, LiveSpeechSpend
+from .models import Asset, BudgetReservation, CampaignMediaPolicy, CloudflareNeurons, Job, LiveSpeechSpend
 from .storage import AssetStore
 from .styles import StyleCatalog
 from .personal import PersonalModel, PersonalReservation, credential_cipher, personal_view
@@ -158,6 +159,11 @@ def preparing(principal, campaign) -> bool:
 
 async def unavailable_membership(principal, campaign):
     raise JobError("hub_unavailable")
+
+
+def utc_day():
+    """Jour du quota gratuit de Cloudflare, remis à zéro à 00:00 UTC."""
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def committed_micros(session):
@@ -468,14 +474,29 @@ class JobQueue:
             await self.approved_speech_provider(model)
             return generation.model_copy(update={'provider': speech_provider_key(model), 'model': model})
         if generation.provider == "default":
+            # YVE-495 : un portrait va à Cloudflare (gratuit) tant que le quota du jour le permet, puis au PC local ;
+            # Cloudflare configuré et épuisé sans PC : refus clair jusqu'à 00:00 UTC, jamais un autre fournisseur.
+            cloudflare = self.providers.get("cloudflare-image")
+            image = generation.image
+            if not (isinstance(cloudflare, CloudflareImageProvider) and generation.model is None and image.type == "portrait"
+                    and (image.width, image.height) in cloudflare.supported_sizes):
+                cloudflare = None
+            if cloudflare is not None and await asyncio.to_thread(self.neurons_left, cloudflare) >= cloudflare.neurons(generation.image):
+                return generation.model_copy(update={"provider": "cloudflare-image"})
             local = self.providers.get("local-image")
             if isinstance(local, LocalImageProvider) and generation.model in (None, local.model):
                 if await local.available():
                     return generation.model_copy(update={"provider": "local-image"})
                 AI_PROVIDERS.relay("local-image", "image", generation.campaign_ref)
+            if cloudflare is not None:
+                raise JobError("daily_quota_exhausted")
             generation = generation.model_copy(update={"provider": "openrouter-image"})
         provider = self.providers.get(generation.provider)
         if isinstance(provider, FakeImageProvider) and generation.model is None:
+            return generation
+        if isinstance(provider, CloudflareImageProvider) and generation.provider == "cloudflare-image":
+            if generation.model is not None and generation.model != provider.model:
+                raise JobError("model_not_approved")
             return generation
         if isinstance(provider, LocalImageProvider) and generation.provider == "local-image":
             if generation.model is not None and generation.model != provider.model:
@@ -887,6 +908,7 @@ class JobQueue:
 
     async def run_job(self, job):
         sent=False
+        provider=None
         actual=None
         personal_actual=None
         known_actual=0
@@ -937,7 +959,7 @@ class JobQueue:
                                                                    ("local-speech", LocalSpeechProvider))
                 if not isinstance(provider, FakeSpeechProvider) and not direct:
                     await self.approved_speech_provider(payload["model"])
-            if not personal and not speech and not isinstance(provider, (FakeImageProvider, LocalImageProvider)):
+            if not personal and not speech and not isinstance(provider, (FakeImageProvider, LocalImageProvider, CloudflareImageProvider)):
                 if payload["model"] not in getattr(self.providers, "image_models", ()) or not isinstance(provider, OpenRouterImageProvider):
                     raise JobError("model_not_approved")
             requests=([SpeechRequest.model_validate(segment) for segment in payload["segments"]] if speech
@@ -964,6 +986,8 @@ class JobQueue:
                         remaining_budget_usd=personal_reserved-known_actual)
                     if known_actual >= personal_reserved:
                         raise JobError('personal_budget_exceeded')
+                if isinstance(provider, CloudflareImageProvider):
+                    await asyncio.to_thread(self.reserve_neurons, provider, request)
                 if personal or isinstance(provider, (OpenRouterImageProvider, OpenRouterSpeechProvider)):
                     async def check_before_send():
                         nonlocal sent, personal_actual
@@ -1035,6 +1059,11 @@ class JobQueue:
             await asyncio.to_thread(self.finish,job.id,error="worker_interrupted",release=not sent,actual=actual,personal_actual=personal_actual)
             raise
         except (JobError,ProviderError) as exc:
+            if exc.code == "daily_quota_exhausted" and isinstance(provider, CloudflareImageProvider) and sent:
+                try:
+                    await asyncio.to_thread(self.exhaust_neurons, provider)
+                except Exception:
+                    LOGGER.warning("cloudflare quota not recorded")  # le job doit quand même se terminer
             charge = getattr(exc, 'known_cost_usd', getattr(exc, 'cost_amount', None))
             final = getattr(exc, 'cost_is_final', True) and exc.code != 'cost_unknown'
             observation = getattr(exc, 'observed_cost_usd', charge if not final else None)
@@ -1052,6 +1081,37 @@ class JobQueue:
         except Exception:
             await asyncio.to_thread(self.finish,job.id,error="generation_failed",release=not sent,actual=actual,personal_actual=personal_actual)
         return True
+
+    def neurons_left(self, provider):
+        """Quota du jour moins les neurons réservés et ceux des portraits Cloudflare encore en file (réservés à leur
+        exécution) : une rafale de soumissions ne part pas toute à Cloudflare quand le PC peut en prendre une partie."""
+        with Session(self.store.engine) as session:
+            row = session.get(CloudflareNeurons, utc_day())
+            queued = session.exec(select(Job.request).where(Job.status == "queued")).all()
+            waiting = sum(provider.neurons(ImageRequest.model_validate(request["image"])) for request in queued
+                          if request.get("provider") == "cloudflare-image")
+            return provider.daily_neurons - (row.neurons if row else 0) - waiting
+
+    def reserve_neurons(self, provider, request):
+        """Réserve le tarif du portrait sur le quota gratuit du jour, avant l'appel ; refus sans appel au-delà."""
+        neurons = provider.neurons(request)
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            row = session.get(CloudflareNeurons, utc_day()) or CloudflareNeurons(day=utc_day())
+            if row.neurons + neurons > provider.daily_neurons:
+                raise JobError("daily_quota_exhausted")
+            row.neurons += neurons
+            session.add(row)
+            session.commit()
+
+    def exhaust_neurons(self, provider):
+        """Cloudflare a refusé pour quota épuisé (autre usage du compte, tarif changé) : plus d'appel aujourd'hui."""
+        with Session(self.store.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            row = session.get(CloudflareNeurons, utc_day()) or CloudflareNeurons(day=utc_day())
+            row.neurons = max(row.neurons, provider.daily_neurons)
+            session.add(row)
+            session.commit()
 
     async def measured(self, job, call):
         """Page santé : appel, échec et lenteur comptés par clé de fournisseur (sans le modèle), type et partie ;

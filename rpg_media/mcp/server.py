@@ -99,7 +99,7 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
             elif isinstance(exc,(JobError,ProviderError)):
                 reason=exc.code
                 code=('forbidden' if reason=='forbidden' else 'service_unavailable' if reason in ('hub_unavailable','provider_unavailable','personal_models_disabled')
-                      else 'rate_limited' if reason in ('budget_exceeded','user_quota_exceeded','campaign_quota_exceeded','personal_budget_exceeded','personal_budget_reserved') else 'validation_error')
+                      else 'rate_limited' if reason in ('budget_exceeded','user_quota_exceeded','daily_quota_exhausted','campaign_quota_exceeded','personal_budget_exceeded','personal_budget_reserved') else 'validation_error')
                 details=[{'code':reason}]
             else:
                 code='validation_error' if isinstance(exc,(ValidationError,ValueError)) else 'internal_error'

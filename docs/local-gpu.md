@@ -51,6 +51,7 @@ Le choix se fait à la soumission, après un contrôle `GET /health` (5 s au plu
 | Demande | Serveur local joignable | Serveur local arrêté |
 |---|---|---|
 | Image | `local-image` | modèle OpenRouter gratuit approuvé (politique de campagne, puis défaut opérateur) |
+| Portrait, Cloudflare configuré | `cloudflare-image` tant que le quota du jour le permet, puis `local-image` | `cloudflare-image` tant que le quota le permet, puis `daily_quota_exhausted` jusqu'à 00:00 UTC (jamais OpenRouter) |
 | Voix avec `voice_design` | `local-speech` | `provider_unavailable` : la candidate attend le PC (génération nocturne, ID-9) |
 | Réplique avec référence | `local-speech` | voix générique, gratuite d'abord : `openrouter-speech` approuvé (MP3), sinon Piper (voix du narrateur, WAV), sinon `openai-speech` si l'opérateur a activé l'option payante (budget) ; sinon `provider_unavailable` et la table applique S-4 |
 | Voix sans description ni référence | inchangé : Piper, puis OpenRouter | inchangé |
