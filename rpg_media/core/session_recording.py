@@ -322,7 +322,8 @@ class SessionRecordings:
         repart du suivant. Un morceau illisible est sauté ; un morceau que le modèle n'arrive pas à transcrire aussi,
         mais seulement si le modèle a marché sur un autre pendant la passe : un PC en panne sur tout (aucun succès)
         laisse la séance en attente, audio compris. Faux si l'enregistrement a été effacé entre-temps."""
-        worked, failed = False, []
+        # Une passe précédente a déjà réussi un morceau : le modèle marche, ses échecs sont propres à ces morceaux.
+        worked, failed = bool((found.transcript or {}).get("provider")), []
         for segment in await asyncio.to_thread(self.segments, found.id):
             audio = await asyncio.to_thread((self.folder(found.id) / str(segment.id)).read_bytes)
             lines = []
