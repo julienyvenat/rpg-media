@@ -99,9 +99,12 @@ def test_all_campaigns_refused_grants_nothing(env):
 def test_real_failures_on_another_campaign_are_503_and_grant_nothing(env, answer):
     client, key, hub, assets = env
     hub.other = answer
-    for ident in assets.values():
-        assert status(client, key, ident) == 503
-        assert status(client, key, ident, '/file') == 503
+    for campaign, ident in assets.items():
+        # Lire un asset ne vérifie que sa campagne (YVE-512) : la panne d'une autre ne le touche pas. Un asset que le
+        # jeton n'ouvre pas (joueur, non révélé) reste 404 sans demander au hub ; sinon la panne refuse la lecture.
+        expected = {ALLOCATED: 200, OTHER1: 503, OTHER2: 404}[campaign]
+        assert status(client, key, ident) == expected
+        assert status(client, key, ident, '/file') == expected
     assert client.get('/api/v1/assets', headers=user(key)).status_code == 503
 
 
@@ -160,7 +163,7 @@ def test_campaign_not_allocated_is_logged_once_per_campaign_without_secrets(env,
     import logging
     client, key, hub, assets = env
     with caplog.at_level(logging.WARNING, logger='rpg.media'):
-        assert status(client, key, assets[ALLOCATED]) == 200
+        assert client.get('/api/v1/assets', headers=user(key)).status_code == 200
     records = [r for r in caplog.records if getattr(r, 'event', None) == 'campaign_not_allocated']
     assert sorted(r.campaign for r in records) == [OTHER1, OTHER2]
     from rpg_media.core.observability import JsonFormatter
