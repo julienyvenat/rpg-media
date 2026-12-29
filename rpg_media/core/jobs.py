@@ -181,6 +181,7 @@ class JobQueue:
         # Partie en cours ? (musique générée, MG-3) ; sans contrôle configuré, la musique locale attend toujours.
         self.game_activity = game_activity or GameActivity(None, None)
         self.background_hold = 0.0
+        self.recordings: Any = None  # transcription de séance (saisie vocale, lot 5), posée par l'application
         from .visibility import AssetVisibility
         self.visibility = AssetVisibility(store, self)
         self.styles = styles or StyleCatalog()
