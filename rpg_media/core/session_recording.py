@@ -30,7 +30,8 @@ from .transcription import recording as is_recording
 
 MAX_SEGMENT_BYTES = 2 * 1024 * 1024
 MAX_SEGMENTS = 2000  # ~11 h de séance pour 3 micros à un morceau par minute
-HOLD_SECONDS = 60.0  # partie en cours, job en attente ou PC éteint : on réessaie dans une minute
+HOLD_SECONDS = 60.0
+STALLED = timedelta(hours=1)  # transcription « running » sans progrès : elle repart  # partie en cours, job en attente ou PC éteint : on réessaie dans une minute
 SESSION_REF = r"^[A-Za-z0-9_:/.-]{1,200}$"
 
 
@@ -102,7 +103,12 @@ class SessionRecordings:
     async def open(self, body: RecordingOpen, principal) -> tuple[SessionRecording, bool]:
         await self.table(principal, body.campaign_ref)
         vocabulary = list(dict.fromkeys(name.strip() for name in body.vocabulary if name.strip()))
+        return await asyncio.to_thread(self.opened, body, vocabulary)
+
+    def opened(self, body, vocabulary) -> tuple[SessionRecording, bool]:
+        # Une table qui réessaie ouvre deux fois la même séance : une seule ligne, la seconde la retrouve.
         with Session(self.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             existing = session.exec(select(SessionRecording).where(
                 SessionRecording.session_ref == body.session_ref)).first()
             if existing is not None:
@@ -136,6 +142,10 @@ class SessionRecordings:
             raise JobError("audio_too_large")
         if not is_recording(audio):
             raise JobError("audio_invalid")
+        # Hors de la boucle : un morceau par minute et par micro toute la séance, à côté du direct.
+        await asyncio.to_thread(self.store_segment, found, body, audio)
+
+    def store_segment(self, found, body, audio):
         now = datetime.now(timezone.utc)
         # L'horloge du téléphone sert à ordonner les voix ; jamais dans le futur ni avant l'ouverture.
         started = min(max(aware(body.started_at), aware(found.created_at)), now)
@@ -153,11 +163,15 @@ class SessionRecordings:
             folder = self.folder(found.id)
             folder.mkdir(exist_ok=True, mode=0o700)
             path = folder / str(segment.id)
-            path.write_bytes(audio)
-            path.chmod(0o600)
-            current.updated_at = now
-            session.add(current)
-            session.commit()
+            try:
+                path.write_bytes(audio)
+                path.chmod(0o600)
+                current.updated_at = now
+                session.add(current)
+                session.commit()
+            except BaseException:
+                path.unlink(missing_ok=True)  # pas de fichier sans sa ligne
+                raise
 
     async def close(self, ident, principal) -> SessionRecording:
         found = await self.owned(ident, principal)
@@ -178,15 +192,18 @@ class SessionRecordings:
     async def delete(self, ident, principal):
         """SV-13 : un joueur refuse en cours de route ; tout ce qui a été enregistré est effacé, texte compris."""
         found = await self.owned(ident, principal)
+        await asyncio.to_thread(self.forget, found.id)
+
+    def forget(self, ident):
         with Session(self.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-            for segment in session.exec(select(RecordingSegment).where(RecordingSegment.recording_id == found.id)).all():
+            for segment in session.exec(select(RecordingSegment).where(RecordingSegment.recording_id == ident)).all():
                 session.delete(segment)
-            current = session.get(SessionRecording, found.id)
+            current = session.get(SessionRecording, ident)
             if current is not None:
                 session.delete(current)
             session.commit()
-        self.erase(found.id)
+        self.erase(ident)
 
     # --- Lecture par le MJ -------------------------------------------------------------------------------------
 
@@ -207,29 +224,39 @@ class SessionRecordings:
     # --- Transcription de nuit -----------------------------------------------------------------------------------
 
     def recover(self):
-        """Au démarrage : une transcription interrompue repart (son audio est encore là)."""
+        """Au démarrage : une transcription interrompue repart (l'audio qui reste est encore là) ; un dossier d'audio sans
+        enregistrement en cours (effacé ou terminé juste avant un arrêt brutal) est effacé."""
         with Session(self.engine) as session:
             for found in session.exec(select(SessionRecording).where(SessionRecording.status == "running")).all():
                 found.status = "pending"
                 session.add(found)
             session.commit()
+            live = {found.id.removeprefix("recording/") for found in session.exec(select(SessionRecording).where(
+                SessionRecording.status.in_(("recording", "pending", "running")))).all()}  # type: ignore[attr-defined]
+        for folder in self.directory.iterdir():
+            if folder.name not in live:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def close_idle(self):
         """Une séance jamais fermée (table redémarrée, onglet perdu) part en transcription après `idle` sans audio ; une
-        séance qui attend depuis plus de `keep` perd son audio : il ne reste jamais indéfiniment sur le disque."""
+        transcription bloquée sans progrès depuis une heure repart ; une séance qui attend depuis plus de `keep` perd son
+        audio : il ne reste jamais indéfiniment sur le disque."""
         now = datetime.now(timezone.utc)
         expired = []
         with Session(self.engine) as session:
             for found in session.exec(select(SessionRecording).where(
-                    SessionRecording.status.in_(("recording", "pending")))).all():  # type: ignore[attr-defined]
+                    SessionRecording.status.in_(("recording", "pending", "running")))).all():  # type: ignore[attr-defined]
                 if aware(found.created_at) <= now - self.keep:
                     expired.append(found.id)
                 elif found.status == "recording" and aware(found.updated_at) <= now - self.idle:
                     found.status, found.closed_at = "pending", now
                     session.add(found)
+                elif found.status == "running" and aware(found.updated_at) <= now - STALLED:
+                    found.status = "pending"
+                    session.add(found)
             session.commit()
         for ident in expired:
-            self.finish(ident, None, "transcription_expired")
+            self.finish(ident, "transcription_expired")
 
     def next_pending(self) -> SessionRecording | None:
         with Session(self.engine) as session:
@@ -257,71 +284,102 @@ class SessionRecordings:
             return False
         await asyncio.to_thread(self.set_status, found.id, "running")
         try:
-            transcript = await self.transcribe(found)
+            done = await self.transcribe(found)
         except ProviderError as error:
-            if error.code in ("transcription_saturated", "transcription_unavailable"):
-                # PC parti ou occupé : on reprendra plus tard, l'audio attend encore.
-                await asyncio.to_thread(self.set_status, found.id, "pending")
-                self.hold = self.clock() + HOLD_SECONDS
-                return False
-            await asyncio.to_thread(self.finish, found.id, None, error.code)
-            return True
+            if error.code not in ("transcription_saturated", "transcription_unavailable"):
+                raise
+            # PC parti ou occupé : on reprendra plus tard, là où on en était ; l'audio qui reste attend encore.
+            await asyncio.to_thread(self.set_status, found.id, "pending")
+            self.hold = self.clock() + HOLD_SECONDS
+            return False
         except Exception:
             LOGGER.exception("Session transcription failed", extra={"event": "session_transcription_failed",
                                                                     "campaign": found.campaign_ref})
-            await asyncio.to_thread(self.finish, found.id, None, "transcription_failed")
-            return True
-        await asyncio.to_thread(self.finish, found.id, transcript, None)
-        LOGGER.info("Session transcribed", extra={"event": "session_transcribed", "campaign": found.campaign_ref,
-                                                  "lines": len(transcript["lines"])})
+            await asyncio.to_thread(self.set_status, found.id, "pending")  # jamais coincée « running » avec son audio
+            self.hold = self.clock() + HOLD_SECONDS
+            return False
+        if done:
+            lines = await asyncio.to_thread(self.finish, found.id, None)
+            LOGGER.info("Session transcribed", extra={"event": "session_transcribed", "campaign": found.campaign_ref,
+                                                      "lines": lines})
         return True
 
     def set_status(self, ident, status):
         with Session(self.engine) as session:
             found = session.get(SessionRecording, ident)
-            found.status, found.updated_at = status, datetime.now(timezone.utc)
-            session.add(found)
-            session.commit()
+            if found is not None:  # effacé entre-temps (refus)
+                found.status, found.updated_at = status, datetime.now(timezone.utc)
+                session.add(found)
+                session.commit()
 
     def segments(self, ident) -> list[RecordingSegment]:
         with Session(self.engine) as session:
             return list(session.exec(select(RecordingSegment).where(RecordingSegment.recording_id == ident)
                                      .order_by(RecordingSegment.started_at, RecordingSegment.id)).all())  # type: ignore[arg-type]
 
-    async def transcribe(self, found: SessionRecording) -> dict:
-        lines, model, provider = [], None, None
+    async def transcribe(self, found: SessionRecording) -> bool:
+        """Morceau par morceau : chaque morceau transcrit range ses lignes et perd aussitôt son audio ; une reprise
+        repart du suivant. Un morceau illisible ou que le modèle n'arrive pas à transcrire est sauté, jamais toute la
+        séance. Faux si l'enregistrement a été effacé entre-temps."""
         for segment in await asyncio.to_thread(self.segments, found.id):
-            audio = (self.folder(found.id) / str(segment.id)).read_bytes()
+            audio = await asyncio.to_thread((self.folder(found.id) / str(segment.id)).read_bytes)
+            lines = []
             try:
                 result = await self.transcriber.transcribe_session(audio, found.lang, found.vocabulary)
             except ProviderError as error:
-                if error.code in ("audio_invalid", "audio_too_long", "audio_too_large"):
-                    continue  # un morceau illisible ne perd pas toute la séance
-                raise
-            model, provider = result.model, result.provider
-            start = aware(segment.started_at)
-            for part in result.parts:
-                if part.text:
-                    lines.append({"at": (start + timedelta(seconds=part.start)).isoformat(), "speaker_sub": segment.speaker_sub,
-                                  "speaker": segment.speaker + (f" — voix {part.voice}" if part.voice else ""),
-                                  "text": part.text})
-        lines.sort(key=lambda line: line["at"])
-        return {"lang": found.lang, "provider": provider, "model": model, "lines": lines}
+                if error.code not in ("audio_invalid", "audio_too_long", "audio_too_large", "transcription_failed"):
+                    raise
+                result = None
+            del audio
+            if result is not None:
+                start = aware(segment.started_at)
+                lines = [{"at": (start + timedelta(seconds=part.start)).isoformat(), "speaker_sub": segment.speaker_sub,
+                          "speaker": segment.speaker + (f" — voix {part.voice}" if part.voice else ""), "text": part.text}
+                         for part in result.parts if part.text]
+            if not await asyncio.to_thread(self.save_piece, found, segment.id, lines, result):
+                return False
+        return True
 
-    def finish(self, ident, transcript, error):
-        """SV-14 : l'audio est effacé dès que la transcription est faite ; en cas d'échec aussi, rien ne traîne."""
+    def save_piece(self, found, segment_id, lines, result) -> bool:
+        with Session(self.engine) as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            current = session.get(SessionRecording, found.id)
+            segment = session.get(RecordingSegment, segment_id)
+            if current is None:
+                return False
+            transcript = dict(current.transcript or {"lang": found.lang, "provider": None, "model": None, "lines": []})
+            if result is not None:
+                transcript.update(provider=result.provider, model=result.model)
+            transcript["lines"] = [*transcript["lines"], *lines]
+            current.transcript, current.updated_at = transcript, datetime.now(timezone.utc)
+            session.add(current)
+            if segment is not None:
+                session.delete(segment)
+            session.commit()
+        (self.folder(found.id) / str(segment_id)).unlink(missing_ok=True)  # SV-14 : effacé dès sa transcription
+        return True
+
+    def finish(self, ident, error) -> int:
+        """SV-14 : terminé, l'audio est effacé ; en cas d'échec ou d'expiration aussi, sans texte : rien ne traîne."""
+        lines = 0
         with Session(self.engine) as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             for segment in session.exec(select(RecordingSegment).where(RecordingSegment.recording_id == ident)).all():
                 session.delete(segment)
             found = session.get(SessionRecording, ident)
-            now = datetime.now(timezone.utc)
-            found.status = "failed" if error else "done"
-            found.error_code, found.transcript, found.updated_at = error, transcript, now
-            found.transcribed_at = None if error else now
-            session.add(found)
+            if found is not None:
+                now = datetime.now(timezone.utc)
+                found.status, found.error_code, found.updated_at = ("failed" if error else "done"), error, now
+                if error:
+                    found.transcript, found.transcribed_at = None, None
+                else:
+                    transcript = dict(found.transcript or {"lang": found.lang, "provider": None, "model": None, "lines": []})
+                    transcript["lines"] = sorted(transcript["lines"], key=lambda line: line["at"])
+                    found.transcript, found.transcribed_at, lines = transcript, now, len(transcript["lines"])
+                session.add(found)
             session.commit()
         self.erase(ident)
+        return lines
 
     async def loop(self):
         while True:
@@ -356,5 +414,5 @@ def view(found: SessionRecording, *, transcript=False) -> dict:
             "closed_at": aware(found.closed_at).isoformat() if found.closed_at else None,
             "transcribed_at": aware(found.transcribed_at).isoformat() if found.transcribed_at else None}
     if transcript:
-        body["transcript"] = found.transcript
+        body["transcript"] = found.transcript if found.status == "done" else None
     return body

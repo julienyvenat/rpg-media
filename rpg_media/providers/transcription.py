@@ -115,8 +115,10 @@ class LocalSessionTranscriber(LocalGpu):
             raise ProviderError(detail)
         if response.status_code == 422 and detail == "invalid_audio":
             raise ProviderError("audio_invalid")
+        if response.status_code == 500:
+            raise ProviderError("transcription_failed")  # le modèle échoue sur ce morceau : il sera sauté
         if response.status_code != 200 or len(response.content) > self.max_bytes:
-            # 404 : serveur d'avant ce lot ; 500 : échec du modèle. On réessaiera plus tard, l'audio attend.
+            # 404 : serveur d'avant ce lot, PC à reconstruire. On réessaiera plus tard, l'audio attend.
             raise ProviderError("transcription_unavailable")
         try:
             data = response.json()

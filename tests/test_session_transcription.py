@@ -266,3 +266,86 @@ def test_gm_reads_the_transcript_over_mcp_and_a_player_never(recorder):
         assert player["isError"] and "Je m'approche" not in str(player)
         missing = tool(client, "get_session_transcript", arguments | {"session_ref": "hub:session/s2"}, gm(key))
         assert missing["isError"] and missing["structuredContent"]["error"]["code"] == "not_found"
+
+
+class Flaky(SessionBackend):
+    """Le modèle échoue sur un morceau précis (500) ; les autres passent."""
+    def transcribe_segments(self, samples, lang, vocabulary):
+        if self.seconds == "boom":
+            raise RuntimeError("model crashed")
+        return super().transcribe_segments(samples, lang, vocabulary)
+
+
+def test_a_piece_the_model_cannot_transcribe_is_skipped_not_the_session(recorder, settings, caplog):
+    make, key, backend = recorder
+    client, recordings = make()
+    calls = []
+
+    def decode(audio):
+        calls.append(audio)
+        backend.seconds = "boom" if len(calls) == 1 else 3.0  # le premier morceau (le salon) fait tomber le modèle
+        return ("samples", len(audio)), 3.0
+    backend.decode = decode
+    backend.__class__ = Flaky
+    with client:
+        ident = record(client, key)
+        client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
+        assert run(recordings) is True
+        body = client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()
+    assert body["status"] == "done"
+    assert [line["speaker"] for line in body["transcript"]["lines"]] == ["Alice (Ysolde)", "Alice (Ysolde)"]
+    assert audio_left(settings) == []
+    assert "porte du phare" not in caplog.text and MARKER.decode() not in caplog.text
+
+
+def test_progress_is_kept_when_the_pc_goes_away_and_resumes(recorder, settings):
+    make, key, _ = recorder
+    replies = []
+
+    def gpu(request):
+        replies.append(request)
+        if len(replies) == 2:
+            return httpx.Response(404)  # PC éteint au second morceau
+        return httpx.Response(200, json={"model": "fake-whisper", "segments": [{"start": 0, "text": f"Phrase {len(replies)}."}]})
+    client, recordings = make(session_transcriber=LocalSessionTranscriber(url="http://gpu:8090", transport=httpx.MockTransport(gpu)))
+
+    async def available():
+        return True
+    recordings.transcriber.available = available
+    with client:
+        ident = record(client, key)
+        client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
+        assert run(recordings) is False
+        assert recordings.find(ident).status == "pending" and len(audio_left(settings)) == 1  # le 1er morceau est déjà effacé
+        assert client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()["transcript"] is None
+        recordings.hold = 0.0
+        assert run(recordings) is True
+        body = client.get(f"/api/v1/session-recordings/{ident}", headers=gm(key)).json()
+    assert [line["text"] for line in body["transcript"]["lines"]] == ["Phrase 1.", "Phrase 3."]
+    assert len(replies) == 3 and audio_left(settings) == []
+
+
+def test_restart_resumes_interrupted_work_and_erases_orphan_audio(recorder, settings):
+    make, key, _ = recorder
+    client, recordings = make(free=False)
+    with client:
+        ident = record(client, key)
+        recordings.set_status("recording/" + ident, "running")
+        orphan = settings.data_dir / "recordings" / "deadbeef"
+        orphan.mkdir()
+        (orphan / "1").write_bytes(speech())
+        recordings.recover()
+    assert recordings.find(ident).status == "pending" and len(audio_left(settings)) == 2 and not orphan.exists()
+
+
+def test_a_refusal_during_the_transcription_stops_it(recorder, settings):
+    make, key, _ = recorder
+    client, recordings = make(session_transcriber=FakeTranscriber())
+    with client:
+        ident = record(client, key)
+        client.post(f"/api/v1/session-recordings/{ident}/close", headers=table(key))
+        found = recordings.find(ident)
+        recordings.forget(found.id)
+        asyncio.run(recordings.transcribe(found))
+        recordings.finish(found.id, None)  # la fin d'une transcription déjà lancée ne recrée rien
+    assert recordings.find(ident) is None and audio_left(settings) == []

@@ -56,7 +56,7 @@ Vue :
 ```
 
 `status` : `recording` (ouvert), `pending` (fermé, attend la nuit), `running`, `done`, `failed` (`error_code` :
-`transcription_expired`, `transcription_failed`). `transcript` est nul tant que ce n'est pas `done`.
+`transcription_expired`, `transcription_failed`). `transcript` est nul tant que ce n'est pas `done` (les lignes déjà faites restent internes jusque-là).
 
 ## Garde-fous
 
@@ -64,9 +64,12 @@ Vue :
   transcrit comme les autres.
 - Un enregistrement jamais transcrit (PC absent, modèle en échec) perd son audio après `MEDIA_RECORDING_KEEP_DAYS`
   (7 jours) : `failed` / `transcription_expired`, sans texte. L'audio ne reste jamais indéfiniment sur le disque.
-- PC éteint, serveur d'avant ce lot (404) ou échec du modèle : l'enregistrement repart en attente, l'audio aussi ; nouvel
-  essai une minute plus tard au plus tôt. Un morceau illisible est sauté, pas toute la séance.
-- Un redémarrage pendant une transcription la remet en attente (son audio est encore là).
+- La transcription avance **morceau par morceau** : chaque morceau transcrit range ses lignes et perd aussitôt son audio.
+- PC éteint ou serveur d'avant ce lot (404) : l'enregistrement repart en attente là où il en était ; nouvel essai une
+  minute plus tard au plus tôt. Un morceau illisible (422) ou que le modèle n'arrive pas à transcrire (500) est sauté,
+  jamais toute la séance.
+- Un redémarrage pendant une transcription la remet en attente ; une transcription sans progrès depuis une heure aussi.
+  Au démarrage, tout dossier d'audio sans enregistrement en cours est effacé.
 - Le journal ne porte que `session_transcribed` (campagne, nombre de lignes) ; jamais l'audio ni le texte.
 
 ## Configuration
