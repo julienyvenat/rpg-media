@@ -134,7 +134,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             status=413
         elif code=='cutout_invalid':
             status=502
-        elif code in ('user_quota_exceeded','campaign_quota_exceeded','transcription_quota_exceeded','budget_exceeded','personal_budget_exceeded','personal_budget_reserved'):
+        elif code in ('user_quota_exceeded','campaign_quota_exceeded','daily_quota_exhausted','transcription_quota_exceeded','budget_exceeded','personal_budget_exceeded','personal_budget_reserved'):
             status=429
         else:
             status=422
