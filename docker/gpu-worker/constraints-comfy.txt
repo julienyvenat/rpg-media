@@ -1,0 +1,4 @@
+# Empêche pip de remplacer le torch cu126 installé avant (compatible Pascal).
+torch==2.7.1
+torchaudio==2.7.1
+torchvision==0.22.1

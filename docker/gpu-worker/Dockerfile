@@ -8,7 +8,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HOME=/cache/huggingface \
     U2NET_HOME=/cache/u2net \
     CT2_CUDA_ALLOCATOR=cuda_malloc_async
-# CT2_CUDA_ALLOCATOR : même allocateur que le banc de cohabitation du 26/12, où Whisper int8 tenait à côté de SD 1.5.
+# CT2_CUDA_ALLOCATOR : même allocateur que le banc de cohabitation du 26/12, où Whisper int8 tenait à côté de SD 1.5
+# (l'ancien modèle d'image).
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip git sox libsox-fmt-all libsndfile1 ffmpeg libgl1 libglib2.0-0 \
@@ -62,6 +63,22 @@ RUN git clone -q https://github.com/KwaiVGI/LivePortrait /opt/liveportrait \
     && git -C /opt/liveportrait checkout -q $LIVEPORTRAIT_COMMIT \
     && rm -rf /opt/liveportrait/pretrained_weights \
     && ln -s /cache/liveportrait /opt/liveportrait/pretrained_weights
+
+# Portraits et images FLUX.2 klein 4B (YVE-495) : ComfyUI v0.49.3, même commit et mêmes versions que le banc des
+# portraits gratuits du 28/12 (rpg-platform bench/gpu/Dockerfile.comfy), dans son propre Python 3.12 ; le serveur le lance
+# en processus à part (gpu_worker/flux.py). Poids dans le volume du cache, par des liens.
+RUN uv venv --python 3.12 /opt/comfy-env \
+    && uv pip install --python /opt/comfy-env/bin/python --index-url https://download.pytorch.org/whl/cu126 \
+       torch==2.7.1 torchaudio==2.7.1 torchvision==0.22.1
+ARG COMFY_COMMIT=a75193d3fb7218b5bc53d8be6f2542a6cbcc5def
+RUN git clone -q https://github.com/comfyanonymous/ComfyUI /opt/comfyui \
+    && git -C /opt/comfyui checkout -q $COMFY_COMMIT
+COPY constraints-comfy.txt /worker/
+RUN uv pip install --python /opt/comfy-env/bin/python --only-binary :all: -c /worker/constraints-comfy.txt \
+    -r /opt/comfyui/requirements.txt
+# comfy-kitchen initialise triton à l'import, qui compile un module C : sans compilateur, ComfyUI s'arrêtait au
+# démarrage (banc). Triton ne gère pas Pascal ; sans lui, comfy-kitchen garde ses autres moteurs.
+RUN uv pip uninstall --python /opt/comfy-env/bin/python triton
 
 COPY gpu_worker /worker/gpu_worker
 WORKDIR /worker

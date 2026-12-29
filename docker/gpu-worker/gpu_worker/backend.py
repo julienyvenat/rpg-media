@@ -1,6 +1,7 @@
-"""Models retained by the GTX 1080 benches, all in fp32: fp16 is slow on Pascal and degraded the voices. Voice design
+"""Models retained by the GTX 1080 benches, computed in fp32: fp16 is slow on Pascal and degraded the voices. Voice design
 stays on Qwen3-TTS VoiceDesign (bench of 27/11/2026); lines are cloned by Fish Speech S1-mini with an emotion marker
-(identity bench of 26/12/2026, chosen by ear on 28/12/2026).
+(identity bench of 26/12/2026, chosen by ear on 28/12/2026). Images are FLUX.2 klein 4B fp8 in a ComfyUI process
+(free portraits bench of 28/12/2026, chosen by Julien on 29/12/2026, `gpu_worker/flux.py`).
 
 Only one voice or image model is resident: switching from voice to image (or design to clone) unloads the previous one
 first. M-LSD (map walls, 6 MB) stays loaded beside it. Whisper large-v3-turbo int8 (1.2 GB, Whisper bench of 26/12/2026)
@@ -29,7 +30,8 @@ MODELS = {
     "design": os.environ.get("GPU_DESIGN_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),
     # Fish Speech S1-mini (code Apache 2.0, poids CC-BY-NC-SA 4.0 : usage privé seulement), fp32 : il remplit la carte.
     "clone": "fishaudio/s1-mini",
-    "image": os.environ.get("GPU_IMAGE_MODEL", "stable-diffusion-v1-5/stable-diffusion-v1-5"),
+    # Portraits et images (YVE-495) : FLUX.2 klein 4B distillé, poids fp8, dans un processus ComfyUI (gpu_worker/flux.py).
+    "image": "black-forest-labs/FLUX.2-klein-4b-fp8",
     # M-LSD (détecteur de segments, Apache 2.0) : murs proposés sur une carte, CDC Murs lot 2.
     "walls": os.environ.get("GPU_WALLS_MODEL", "lllyasviel/Annotators/mlsd_large_512_fp32.pth"),
     # Jeton détouré d'un portrait confirmé (ID-12) : rembg, modèle IS-Net (Apache 2.0), sur le processeur.
@@ -63,9 +65,7 @@ ANIMATION_PYTHON = os.environ.get("GPU_ANIMATION_PYTHON", "/opt/liveportrait-env
 ANIMATION_TIMEOUT = float(os.environ.get("GPU_ANIMATION_TIMEOUT", "1500"))
 SEED_RETRY = 1_000_003  # MG-8 : sans point de coupe, une autre graine avant de rendre loop_not_found
 LANGUAGES = {"fr": "French", "en": "English"}
-STEPS = int(os.environ.get("GPU_IMAGE_STEPS", "25"))
 TILE, STRIDE = 512, 448  # M-LSD lit 512 px : la carte est lue par tuiles à sa résolution, qui se chevauchent
-NEGATIVE_PROMPT = "blurry, deformed, extra fingers, extra heads, text, watermark, lowres"
 
 
 class GpuBackend:
@@ -106,6 +106,8 @@ class GpuBackend:
         if self.kind == "clone":
             self.model["queue"].put(None)
             self.model["thread"].join(timeout=30)
+        elif self.kind == "image":
+            self.model.stop()  # le processus ComfyUI rend la carte en s'arrêtant
         self.kind, self.model = None, None
         gc.collect()
         torch.cuda.empty_cache()
@@ -159,14 +161,9 @@ class GpuBackend:
             self.unload_whisper()
         self.drop_model()
         if kind == "image":
-            from diffusers import StableDiffusionPipeline
+            from .flux import ComfyServer
 
-            pipe = StableDiffusionPipeline.from_pretrained(MODELS["image"], torch_dtype=torch.float32, variant="fp16",
-                                                           use_safetensors=True, safety_checker=None,
-                                                           requires_safety_checker=False)
-            pipe.to("cuda")
-            pipe.enable_vae_slicing()
-            model = pipe
+            model = ComfyServer()
         elif kind == "clone":
             model = load_fish(torch.float32)
         else:
@@ -218,16 +215,8 @@ class GpuBackend:
         return self.wav(samples, rate)
 
     def image(self, prompt, width, height, seed):
-        from PIL import Image
-
-        pipe = self.load("image")
-        # SD 1.5 is trained at 512 px: drawing at half size avoids duplicated heads, then a plain upscale.
-        picture = pipe(prompt=prompt, negative_prompt=NEGATIVE_PROMPT, width=width // 2, height=height // 2,
-                       num_inference_steps=STEPS, generator=self.seed(seed)).images[0]
-        picture = picture.resize((width, height), Image.LANCZOS)
-        output = io.BytesIO()
-        picture.save(output, format="PNG")
-        return output.getvalue()
+        """PNG à la taille demandée, dessiné directement (FLUX.2 klein vise le mégapixel), sans agrandissement."""
+        return self.load("image").image(prompt, width, height, seed)
 
     def walls(self, picture):
         """Segments [x0, y0, x1, y1] en pixels de l'image (PNG, 2048 px de côté au plus, préparée par rpg-media)."""

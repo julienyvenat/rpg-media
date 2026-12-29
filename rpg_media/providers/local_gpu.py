@@ -1,4 +1,4 @@
-"""Local GPU server (dedicated GTX 1080, CDC identité des PNJ, lot 1): NPC voices and SD 1.5 portraits, cost 0.
+"""Local GPU server (dedicated GTX 1080, CDC identité des PNJ, lot 1): NPC voices and FLUX.2 klein portraits, cost 0.
 
 The server (`gpu-worker/`) runs one job at a time and keeps one model in VRAM; see docs/local-gpu.md for its contract.
 """
@@ -109,9 +109,9 @@ class LocalSpeechProvider(LocalGpu, SpeechProvider):
 
 
 class LocalImageProvider(LocalGpu, ImageProvider):
-    """Stable Diffusion 1.5, fp32: the server draws at half size (SD 1.5 native resolution) and upscales to the request."""
+    """FLUX.2 klein 4B distillé, poids fp8, dans ComfyUI sur le PC (YVE-495) : dessiné à la taille demandée."""
     name = "local-image"
-    model = "stable-diffusion-v1-5"
+    model = "flux-2-klein-4b-fp8"
     estimated_cost = Decimal("0")
 
     def cost_upper_bound(self, request):

@@ -11,7 +11,7 @@ sonne nettement mieux que le fp16). Il remplace Qwen3-TTS 1.7B Base, trop lent p
 | Fournisseur | Modèle déclaré | Usage |
 |---|---|---|
 | `local-speech` | `qwen3-tts-1.7b-fish-s1-mini` | Conception d'une voix à partir d'une description (Qwen3-TTS), ou clonage d'une voix de référence (Fish Speech). WAV seulement. |
-| `local-image` | `stable-diffusion-v1-5` | Portraits et autres images aux formats 1024×1024, 1536×1024 et 1024×1536. |
+| `local-image` | `flux-2-klein-4b-fp8` | Portraits et autres images aux formats 1024×1024, 1536×1024 et 1024×1536 (FLUX.2 klein 4B distillé, poids fp8, dans ComfyUI). |
 
 Les deux déclarent une borne de coût nulle (EUR) : aucune réservation de budget, quotas habituels.
 Ils passent par la file de jobs existante : asynchrones, cache par empreinte, un seul worker.
@@ -64,15 +64,25 @@ au lieu de resoumettre. Si le PC s'arrête pendant un job, le job échoue
 (défaut REST actuel) ne change pas : les appelants qui veulent le GPU local envoient `"default"` ou `"local-image"`.
 
 Ordres de grandeur sur la GTX 1080 : 15 s de voix conçue ≈ 1 min 50, réplique clonée de 6 s ≈ 23 s (un univers
-type de 560 répliques ≈ 3 h 35), portrait ≈ 20 s, plus le chargement quand le modèle change (Fish Speech : ≈ 2 min). Ce n'est pas du temps réel : les répliques
+type de 560 répliques ≈ 3 h 35), portrait ≈ 1 min (59 s mesurées en 768×1024), plus le chargement quand le modèle change (Fish Speech : ≈ 2 min). Ce n'est pas du temps réel : les répliques
 improvisées en session relèvent de S-4.
 
 ## Serveur GPU (`docker/gpu-worker`)
 
 FastAPI, une seule génération à la fois (verrou) et un seul modèle de voix ou d'image en VRAM : passer de la voix à
 l'image décharge le modèle précédent. Le verrou sert d'abord la transcription en direct (saisie vocale), puis les autres
-demandes dans leur ordre d'arrivée, sans interrompre le calcul en cours. Les images sont dessinées à mi-taille (512 px, résolution native de SD 1.5)
-puis agrandies. Pas d'authentification : le port ne doit être joignable que depuis le réseau privé.
+demandes dans leur ordre d'arrivée, sans interrompre le calcul en cours. Pas d'authentification : le port ne doit être
+joignable que depuis le réseau privé.
+
+Images (YVE-495, choix de Julien du 29/12/2026 après le banc des portraits gratuits du 28/12) : FLUX.2 klein 4B distillé
+(4 pas), poids fp8 de BFL, encodeur Qwen3 4B fp8, calcul en fp32 (Pascal), dessinés directement à la taille demandée.
+Ils tournent dans un serveur ComfyUI à part (`gpu_worker/flux.py`, Python 3.12, écoute sur 127.0.0.1 seulement), lancé
+au premier portrait et arrêté quand la carte passe à la voix, à la musique ou à l'animation. La recette et les poids
+(révisions figées) sont ceux du banc : 59 s par portrait 768×1024 encodeur compris, 70 s de chargement, 6,4 Go de VRAM
+au pic et 12,7 Go de mémoire vive. Les poids sont lus dans le cache du banc (`/bench-cache`, lu seulement), sinon
+téléchargés dans le cache du serveur (~8 Go, licence Apache 2.0 ; le premier portrait peut alors dépasser
+`MEDIA_LOCAL_GPU_TIMEOUT` et échouer en `provider_unavailable`, le suivant trouve les poids). Whisper reste chargé à côté,
+comme avec SD 1.5 : non mesuré avec FLUX.2 (6,4 Go au pic plus 1,2 Go pour Whisper, sur 8 Go).
 
 | Route | Corps | Réponse |
 |---|---|---|
