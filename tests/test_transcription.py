@@ -198,9 +198,9 @@ def test_backend_swaps_whisper_with_the_voice_and_keeps_it_beside_images(monkeyp
                           ("transcribe", "fr", "Partie de jeu de rôle. Noms propres : Brann, Ysolde.", 5, False)]
     backend.transcribe("samples", "en", [])
     assert events[2] == ("transcribe", "en", None, 5, False)  # sans vocabulaire, aucune invite ; modèle déjà chargé
-    monkeypatch.setitem(sys.modules, "diffusers", types.SimpleNamespace(StableDiffusionPipeline=types.SimpleNamespace(
-        from_pretrained=lambda name, **kwargs: events.append(("load-image",)) or types.SimpleNamespace(
-            to=lambda device: None, enable_vae_slicing=lambda: None))))
+    from gpu_worker import flux
+    monkeypatch.setattr(flux, "ComfyServer", lambda: events.append(("load-image",)) or types.SimpleNamespace(
+        alive=lambda: True, stop=lambda: None))
     backend.load("image")
     assert events[3:] == [("load-image",)] and backend.whisper is not None and backend.transcription_seconds() == 1.0
     del events[3]
