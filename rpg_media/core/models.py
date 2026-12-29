@@ -84,3 +84,30 @@ class CloudflareNeurons(SQLModel, table=True):  # type: ignore[call-arg]  # faus
     sous le quota gratuit du jour ; un refus de Cloudflare pour quota épuisé porte le jour à ce quota."""
     day: str = Field(primary_key=True)
     neurons: int = 0
+
+
+class SessionRecording(SQLModel, table=True):  # type: ignore[call-arg]
+    """Transcription de la séance après coup (CDC Saisie vocale, lot 5, SV-12 à SV-15) : une séance enregistrée avec
+    l'accord de tous ses joueurs ; seul le texte reste une fois transcrit, rattaché à la campagne, pour le MJ seul."""
+    id: str = Field(default_factory=lambda: "recording/" + str(uuid4()), primary_key=True)
+    campaign_ref: str = Field(index=True)
+    session_ref: str = Field(index=True, unique=True)
+    lang: str = "fr"
+    vocabulary: list = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    status: str = Field(default="recording", index=True)  # recording, pending, running, done, failed
+    error_code: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    closed_at: datetime | None = None
+    transcribed_at: datetime | None = None
+    transcript: dict | None = Field(default=None, sa_column=Column(JSON))
+
+
+class RecordingSegment(SQLModel, table=True):  # type: ignore[call-arg]
+    """Un morceau d'audio d'un micro de la séance ; son fichier est effacé dès la transcription faite (SV-14)."""
+    id: int | None = Field(default=None, primary_key=True)
+    recording_id: str = Field(index=True)
+    speaker_sub: str
+    speaker: str
+    started_at: datetime
+    size_bytes: int

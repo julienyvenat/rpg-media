@@ -139,7 +139,8 @@ rpg-media envoie la phrase à `POST /transcribe` du serveur GPU ([local-gpu](loc
 - Avertissement et accord du joueur avant le premier envoi externe de la séance : écran de la table (lot 3, rpg-table).
 - Whisper `small` sur le processeur du PC (secours sans la carte, 3 s au p95 au banc) : pas branché, la bascule va au
   navigateur.
-- Sous-titrage continu de la table, reconnaissance de qui parle : hors v1.
+- Sous-titrage continu de la table, reconnaissance de qui parle en direct : hors v1. La transcription de la séance
+  **après coup**, avec qui parle, est le lot 5 : [session-transcription](session-transcription.md).
 
 ## Tests
 

@@ -152,6 +152,16 @@ class GpuBackend:
                                        without_timestamps=True, vad_filter=False, **options)
         return " ".join(segment.text.strip() for segment in segments).strip()  # le générateur fait le calcul
 
+    def transcribe_segments(self, samples, lang, vocabulary):
+        """Séance après coup (lot 5) : même modèle, avec l'horodatage de chaque phrase et le filtre de silence (un micro
+        de séance se tait souvent). Rend [{"start": s, "text": …}] ; qui parle vient du micro, côté rpg-media."""
+        model = self.load_whisper()
+        options = {"initial_prompt": VOCABULARY_PROMPT[lang] + ", ".join(vocabulary) + "."} if vocabulary else {}
+        segments, _ = model.transcribe(samples, language=lang, beam_size=5, condition_on_previous_text=False,
+                                       vad_filter=True, **options)
+        return [{"start": round(segment.start, 2), "text": segment.text.strip()} for segment in segments
+                if segment.text.strip()]
+
     def load(self, kind):
         if self.kind == kind and (kind != "image" or self.model.alive()):
             return self.model

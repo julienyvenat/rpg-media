@@ -17,11 +17,12 @@ from rpg_kit.secrets import read_token_file
 from rpg_media.api.media import ImageGeneration, MusicGeneration, SoundGeneration, SpeechGeneration, asset_view, job_view, styles_view
 from rpg_media.core.jobs import CampaignPolicyPatch, JobError
 from rpg_media.core.personal import PersonalInput
+from rpg_media.core.session_recording import view as recording_view
 from rpg_media.core.visibility import VisibilityChange
 from rpg_media.core.observability import CONTEXT, LOGGER, begin, current_request_id
 from rpg_media.providers.images import ProviderError
 
-TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','generate_music','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model'}
+TOOLS={'set_asset_visibility','service_info','generate_image','generate_speech','generate_sound','generate_music','get_job','get_asset','list_styles','get_campaign_media_policy','update_campaign_media_policy','list_personal_models','create_personal_model','update_personal_model','delete_personal_model','get_session_transcript'}
 
 
 async def normalize_tool_errors(ctx,call_next):
@@ -197,6 +198,18 @@ def create_mcp(queue=None, store=None, identity=None, *, transport='http') -> MC
         async def operation():
             return await queue.patch_policy(campaign_ref,body,principal(ctx,'media:generate'))
         return await invoke(ctx,'update_campaign_media_policy',operation)
+
+    @server.tool(description='Transcription d’une séance après coup (saisie vocale, lot 5) : texte horodaté avec qui parle, pour le MJ de la campagne seul (humain, table ou MJ IA). Statut recording/pending/running/done/failed ; transcript nul tant qu’elle n’est pas faite. Jamais d’audio.')
+    async def get_session_transcript(campaign_ref:Annotated[str,Field(pattern=r"^campaign/[a-zA-Z0-9_-]+$",max_length=200)],
+                                     session_ref:Annotated[str,Field(pattern=r"^[A-Za-z0-9_:/.-]{1,200}$")],ctx:Context) -> CallToolResult:
+        async def operation():
+            recordings=getattr(queue,'recordings',None)
+            found=None if recordings is None else next((item for item in await recordings.listing(campaign_ref,principal(ctx,'media:read'))
+                                                       if item.session_ref==session_ref),None)
+            if found is None:
+                raise HTTPException(404)
+            return recording_view(found,transcript=True)
+        return await invoke(ctx,'get_session_transcript',operation)
 
     @server.tool(description='Lister uniquement vos associations OpenRouter personnelles, sans clé. Le fournisseur facture votre compte ; choix explicite à chaque génération.')
     async def list_personal_models(ctx:Context) -> CallToolResult:

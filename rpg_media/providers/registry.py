@@ -4,7 +4,7 @@ import os
 from .images import CloudflareImageProvider, FakeImageProvider, GeminiImageProvider, OpenAIImageProvider, OpenRouterImageProvider
 from .speech import FakeSpeechProvider, OpenAISpeechProvider
 from .piper_speech import DEFAULT_VOICE, PiperSpeechProvider
-from .transcription import FakeTranscriber, LocalTranscriber, OpenRouterTranscriber
+from .transcription import FakeTranscriber, LocalSessionTranscriber, LocalTranscriber, OpenRouterTranscriber
 from .animation import FakeAnimationProvider
 from .local_gpu import LocalAnimationProvider, LocalCutout, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider, LocalWallDetector
 from .music import FakeMusicProvider
@@ -126,6 +126,18 @@ def transcriber_from_env():
     if not gpu:
         return None
     return LocalTranscriber(url=gpu, timeout=float(os.environ.get("MEDIA_TRANSCRIPTION_TIMEOUT", "4")))
+
+
+def session_transcriber_from_env():
+    """Transcription de séance (lot 5) : même choix que la saisie vocale, Whisper du PC ou le faux ; None sinon (les
+    séances fermées attendent un PC)."""
+    choice = os.environ.get("MEDIA_TRANSCRIPTION_PROVIDER", "local")
+    if choice not in ("local", "fake", "fake-saturated"):
+        raise ValueError("Invalid transcription provider")
+    if choice != "local":
+        return FakeTranscriber(saturated=choice == "fake-saturated")
+    gpu = os.environ.get("MEDIA_LOCAL_GPU_URL")
+    return LocalSessionTranscriber(url=gpu) if gpu else None
 
 
 def external_transcriber_from_env():

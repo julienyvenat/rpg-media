@@ -28,6 +28,7 @@ MAX_REFERENCE_BYTES = 10 * 1024 * 1024
 MAX_MAP_BYTES = 16 * 1024 * 1024
 MAX_AUDIO_BYTES = 2 * 1024 * 1024
 MAX_AUDIO_SECONDS = 30.0
+MAX_SESSION_SECONDS = 90.0  # un morceau d'enregistrement de séance (la table en envoie un par minute)
 LIVE, QUEUED = 0, 1  # priorités de la carte : transcription en direct (SV-10), puis tout le reste dans l'ordre
 
 
@@ -98,6 +99,21 @@ class TranscribeBody(BaseModel):
     lang: Literal["fr", "en"] = "fr"
     vocabulary: list[str] = Field(default_factory=list, max_length=100)
     budget_s: float = Field(default=3.5, gt=0, le=10)
+
+    @model_validator(mode="after")
+    def short_names(self):
+        if any(not 0 < len(name) <= 80 for name in self.vocabulary):
+            raise ValueError("vocabulary names are 1 to 80 characters")
+        return self
+
+
+class SessionBody(BaseModel):
+    """Morceau d'un micro de la séance, transcrit après la partie (lot 5, SV-12) : pas de délai, la carte est prise
+    comme pour une image, derrière toute phrase en direct (SV-15)."""
+    model_config = ConfigDict(extra="forbid")
+    audio: str = Field(min_length=4, max_length=MAX_AUDIO_BYTES * 4 // 3 + 4)
+    lang: Literal["fr", "en"] = "fr"
+    vocabulary: list[str] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
     def short_names(self):
@@ -345,6 +361,24 @@ def create_app(backend) -> FastAPI:
             LOG.error("transcription failed (%s)", type(error).__name__)
             raise HTTPException(500, "generation_failed") from None
         return {"text": text, "model": backend.models().get("transcription")}
+
+    @app.post("/transcribe-session")
+    async def transcribe_session(body: SessionBody):
+        # Comme pour une phrase : l'audio reste en mémoire, jamais écrit ni journalisé (SV-14).
+        try:
+            audio = base64.b64decode(body.audio, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "invalid_audio") from None
+        if len(audio) > MAX_AUDIO_BYTES:
+            raise HTTPException(422, "audio_too_large")
+        try:
+            samples, seconds = await asyncio.to_thread(backend.decode, audio)
+        except Exception:
+            raise HTTPException(422, "invalid_audio") from None
+        if seconds > MAX_SESSION_SECONDS:
+            raise HTTPException(422, "audio_too_long")
+        segments = await exclusive(backend.transcribe_segments, samples, body.lang, body.vocabulary)
+        return {"segments": segments, "model": backend.models().get("transcription")}
 
     @app.post("/walls")
     async def walls(body: WallsBody):

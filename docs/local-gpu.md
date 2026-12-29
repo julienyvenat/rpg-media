@@ -95,6 +95,7 @@ comme avec SD 1.5 : non mesuré avec FLUX.2 (6,4 Go au pic plus 1,2 Go pour Whis
 | `POST /music` | `{"prompt","seed","bpm"}` | `audio/wav`, boucle de 120 à 160 s ; processus à part, voir [musique générée](music.md) |
 | `POST /animate` | `{"image"` (PNG ou JPEG base64, 16 Mio au plus)`,"seconds"` (0 à 60)`}` | `video/webm` VP9 sans son, du portrait qui parle pendant `seconds` ; processus à part, voir plus bas |
 | `POST /transcribe` | `{"audio"` (base64, 2 Mio, 30 s au plus)`,"lang","vocabulary","budget_s"}` | `{"text","model"}` ; 503 `saturated` si la phrase ne tient plus dans `budget_s`, 422 `invalid_audio` / `audio_too_long` ; voir [transcription](transcription.md) |
+| `POST /transcribe-session` | `{"audio"` (base64, 2 Mio, 90 s au plus)`,"lang","vocabulary"}` | `{"segments":[{"start","text"}],"model"}` : un morceau de séance, transcrit la nuit derrière le direct ; voir [session-transcription](session-transcription.md) |
 
 Erreurs : 422 pour une demande invalide (`invalid_request`, sans recopier l'entrée), 500 `generation_failed` sans le
 texte, le prompt ni l'audio (ils peuvent être « MJ seul » ou privés). rpg-media traduit tout échec en `provider_unavailable`, sauf le 409 `loop_not_found` de `/music`.

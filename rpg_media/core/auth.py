@@ -56,14 +56,15 @@ def read_principal(principal: dict = Depends(authenticated_principal)) -> dict:
 
 TABLE_ROUTES = {"/api/v1/presentation-assets", "/api/v1/presentation-assets/{ident}/visibility",
                 "/api/v1/jobs/{ident}/regenerate", "/api/v1/assets/{ident}/visibility", "/api/v1/speech/live",
-                "/api/v1/transcriptions"}
+                "/api/v1/transcriptions", "/api/v1/session-recordings", "/api/v1/session-recordings/{ident}/segments",
+                "/api/v1/session-recordings/{ident}/close", "/api/v1/session-recordings/{ident}"}
 
 
 def generate_principal(request: Request, principal: dict = Depends(authenticated_principal)) -> dict:
     # La table ne génère rien : elle importe et diffuse (présentation), relance une image ou une voix de campagne en
     # échec, révèle l'image d'un job dont le MJ a demandé la diffusion publique (Messages d'erreur guidés, lot 2) et
     # fait lire le MJ à voix haute sur la télé, phrase par phrase, sans job ni asset (voix en direct, lot 5 de la voix),
-    # et relaie la phrase dictée d'un joueur pour la transcrire (saisie vocale, lot 1).
+    # relaie la phrase dictée d'un joueur pour la transcrire (saisie vocale, lot 1) et l'enregistrement de la séance (lot 5).
     if principal.get("sub")=="service/table" and request.scope.get("route").path not in TABLE_ROUTES:
         raise HTTPException(403)
     try:

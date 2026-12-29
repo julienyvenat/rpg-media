@@ -20,11 +20,12 @@ from rpg_media.config import Settings
 from rpg_media.core.auth import IdentityVerifier, read_principal
 from rpg_media.core.jobs import JobError, JobQueue, Limits
 from rpg_media.core.live_speech import LiveSpeech, LiveSpeechRequest
+from rpg_media.core.session_recording import RecordingOpen, SegmentUpload, SessionRecordings, view as recording_view
 from rpg_media.core.transcription import Transcription, TranscriptionRequest
 from rpg_media.core.auth import generate_principal
 from rpg_media.core.membership import HubMembership
 from rpg_media.providers.images import ProviderError
-from rpg_media.providers.registry import configured_providers, external_transcriber_from_env, local_cutout, local_wall_detector, transcriber_from_env
+from rpg_media.providers.registry import configured_providers, external_transcriber_from_env, local_cutout, local_wall_detector, session_transcriber_from_env, transcriber_from_env
 from .ambiance import register_ambiance
 from .library import register_library
 from .media import asset_view, register_routes
@@ -37,7 +38,8 @@ from rpg_media.core.storage import AssetStore
 
 
 def create_app(settings: Settings | None = None, *, providers=None, membership=None, limits=None, run_worker=True,
-               transcriber=None, transcription_per_minute=None, external_transcriber=None) -> FastAPI:
+               transcriber=None, transcription_per_minute=None, external_transcriber=None,
+               session_transcriber=None) -> FastAPI:
     configure_logging()
     settings = settings or Settings.from_env()
     store = AssetStore(settings)
@@ -46,6 +48,9 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),
             secret_file=os.environ.get('MEDIA_HUB_SECRET_FILE'),development=settings.development),
         limits=limits if limits is not None else Limits.from_env(), game_activity=GameActivity.from_env())
+    recordings = queue.recordings = SessionRecordings(
+        queue, session_transcriber_from_env() if session_transcriber is None else session_transcriber or None,
+        settings.data_dir / "recordings")
     identity=IdentityVerifier(settings)
     mcp = create_mcp(queue,store,identity)
     allowed_hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
@@ -60,8 +65,10 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             async with mcp_app.router.lifespan_context(mcp_app):
                 if run_worker:
                     await queue.start()
+                    await recordings.start()
                 yield
         finally:
+            await recordings.stop()
             await queue.stop()
             if isinstance(queue.membership, HubMembership):
                 await queue.membership.close()
@@ -130,8 +137,12 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
                     'cutout_unavailable','cutout_outdated','cutout_failed','transcription_saturated','transcription_unavailable',
                     'external_key_missing','external_cap_reached','external_unavailable'):
             status=503
-        elif code=='audio_too_large':
+        elif code in ('audio_too_large','recording_too_long'):
             status=413
+        elif code=='recording_not_found':
+            status=404
+        elif code=='recording_closed':
+            status=409
         elif code=='cutout_invalid':
             status=502
         elif code in ('user_quota_exceeded','campaign_quota_exceeded','daily_quota_exhausted','transcription_quota_exceeded','budget_exceeded','personal_budget_exceeded','personal_budget_reserved'):
@@ -209,6 +220,37 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         result = await transcription.transcribe(body, principal)
         return JSONResponse({"text": result.text, "lang": body.lang, "provider": result.provider, "model": result.model,
                              "external": result.external}, headers={"Cache-Control": "no-store"})
+
+    # Transcription de la séance après coup (lot 5, SV-12 à SV-15) : docs/session-transcription.md.
+    @app.post("/api/v1/session-recordings", status_code=201)
+    async def open_recording(body: RecordingOpen, response: Response, principal: dict = Depends(generate_principal)):
+        found, created = await recordings.open(body, principal)
+        if not created:
+            response.status_code = 200
+        return recording_view(found)
+
+    @app.post("/api/v1/session-recordings/{ident}/segments", status_code=204)
+    async def add_segment(ident: UUID, body: SegmentUpload, principal: dict = Depends(generate_principal)):
+        await recordings.add(ident, body, principal)
+        return Response(status_code=204)
+
+    @app.post("/api/v1/session-recordings/{ident}/close")
+    async def close_recording(ident: UUID, principal: dict = Depends(generate_principal)):
+        return recording_view(await recordings.close(ident, principal))
+
+    @app.delete("/api/v1/session-recordings/{ident}", status_code=204)
+    async def delete_recording(ident: UUID, principal: dict = Depends(generate_principal)):
+        await recordings.delete(ident, principal)
+        return Response(status_code=204)
+
+    @app.get("/api/v1/session-recordings")
+    async def list_recordings(campaign_ref: str = Query(pattern=r"^campaign/[A-Za-z0-9_-]{1,191}$"),
+                              principal: dict = Depends(read_principal)):
+        return {"items": [recording_view(found) for found in await recordings.listing(campaign_ref, principal)]}
+
+    @app.get("/api/v1/session-recordings/{ident}")
+    async def get_recording(ident: UUID, principal: dict = Depends(read_principal)):
+        return recording_view(await recordings.owned(ident, principal, write=False), transcript=True)
 
     register_routes(app,queue,store)
     register_ambiance(app,queue,sound_presets_from_env(os.environ))

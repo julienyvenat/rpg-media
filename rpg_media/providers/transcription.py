@@ -76,6 +76,62 @@ class LocalTranscriber(LocalGpu):
         return TranscriptionResult(text, self.name, model)
 
 
+@dataclass(frozen=True)
+class SessionPart:
+    start: float  # secondes depuis le début du morceau
+    text: str
+    voice: int | None = None  # voix distinguée dans un même micro, quand le modèle sait le faire (SV-12)
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    parts: list[SessionPart]
+    provider: str
+    model: str
+
+
+MAX_SESSION_PARTS = 2000
+
+
+class LocalSessionTranscriber(LocalGpu):
+    """Transcription de séance après coup (lot 5, SV-12, SV-15) : un morceau de micro à la fois, avec horodatage, par
+    `POST /transcribe-session` du PC. Elle attend la carte comme une image, derrière le direct ; rpg-media ne la lance
+    que hors partie (`night_only`)."""
+    name = "local-whisper"
+    night_only = True
+
+    def __init__(self, *, url, transport=None, timeout=600.0):
+        super().__init__(url=url, transport=transport, timeout=timeout, max_bytes=1024 * 1024)
+
+    async def transcribe_session(self, audio: bytes, lang: str, vocabulary: list[str]) -> SessionResult:
+        body = {"audio": base64.b64encode(audio).decode(), "lang": lang, "vocabulary": vocabulary}
+        try:
+            async with self.client(self.timeout) as client:
+                response = await client.post(self.url + "/transcribe-session", json=body)
+        except Exception:
+            raise ProviderError("transcription_unavailable") from None
+        detail = _detail(response)
+        if response.status_code == 422 and detail in ("audio_too_long", "audio_too_large"):
+            raise ProviderError(detail)
+        if response.status_code == 422 and detail == "invalid_audio":
+            raise ProviderError("audio_invalid")
+        if response.status_code != 200 or len(response.content) > self.max_bytes:
+            # 404 : serveur d'avant ce lot ; 500 : échec du modèle. On réessaiera plus tard, l'audio attend.
+            raise ProviderError("transcription_unavailable")
+        try:
+            data = response.json()
+            model, segments = data["model"], data["segments"]
+            if not isinstance(model, str) or not model or not isinstance(segments, list) or len(segments) > MAX_SESSION_PARTS:
+                raise ValueError
+            parts = [SessionPart(float(item["start"]), str(item["text"]).strip()[:MAX_TEXT],
+                                 int(item["voice"]) if item.get("voice") is not None else None) for item in segments]
+            if any(not 0 <= part.start <= 3600 for part in parts):
+                raise ValueError
+        except Exception:
+            raise ProviderError("transcription_unavailable") from None
+        return SessionResult(parts, self.name, model)
+
+
 def _detail(response):
     try:
         detail = response.json().get("detail")
@@ -177,3 +233,10 @@ class FakeTranscriber:
         else:
             text = f"I step forward and speak to {vocabulary[0]}." if vocabulary else "I step forward and speak."
         return TranscriptionResult(text, self.name, "fake", external=self.external)
+
+    async def transcribe_session(self, audio: bytes, lang: str, vocabulary: list[str]) -> SessionResult:
+        """Séance simulée (démo, tests des autres services) : une phrase par morceau, sans PC ni attente de la nuit."""
+        if self.saturated:
+            raise ProviderError("transcription_saturated")
+        result = await self.transcribe(audio, lang, vocabulary)
+        return SessionResult([SessionPart(0.0, result.text)], self.name, "fake")
