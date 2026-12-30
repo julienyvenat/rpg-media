@@ -16,7 +16,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from rpg_media.config import Settings
 from .models import Asset
 
-TYPES = {"portrait", "scene", "battlemap", "cover", "map", "voice", "music", "animation"}
+TYPES = {"portrait", "scene", "battlemap", "cover", "map", "item", "voice", "music", "animation"}
 EXTENSIONS = {"image/png":"png", "image/jpeg":"jpg", "audio/mpeg":"mp3", "audio/wav":"wav", "video/webm":"webm"}
 
 

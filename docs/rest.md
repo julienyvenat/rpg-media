@@ -63,7 +63,7 @@ Métadonnées/jobs : Cache-Control no-store. Fichier : no-store, Vary
 Authorization et contrôle d'accès avant 304. Une URL seule ne donne pas accès.
 
 `GET /api/v1/assets` filtre par universe_ref, campaign_ref et type (portrait, scene,
-battlemap, cover, voice). Pagination items/total/limit/offset, limit 1..200
+battlemap, cover, map, item, voice, music, animation). Pagination items/total/limit/offset, limit 1..200
 (50 par défaut), offset >=0 ; visibilité appliquée en SQL avant total et
 pagination. Joueur : ses assets et ceux révélés dans ses campagnes ; MJ :
 assets de sa campagne ; service : uniquement campagnes gm explicites.

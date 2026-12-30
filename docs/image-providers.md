@@ -87,6 +87,8 @@ le client `media` du hub doit avoir ce grant. Timeout 3 s.
   `style/tactical` gardent leur **type de vue** (vue aérienne oblique, vue de
   dessus, sans texte ni grille) ; seul « peint, éclairage dramatique » est
   remplacé. Les images de référence de la fiche ne sont pas encore transmises.
+- Type `item` (lot 2, planche de référence) : un objet seul, carré 1024×1024,
+  qui suit la fiche comme les autres types.
 - Version (DAU-8) : la révision de la fiche, sa source (`universe` ou
   `campaign`) et l'empreinte de la partie appliquée entrent dans l'empreinte du
   job (nouvelle fiche, nouveau job) et dans les paramètres de l'asset ;
