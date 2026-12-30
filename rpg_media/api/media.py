@@ -90,6 +90,9 @@ def asset_view(asset, lang="en", principal=None):
     data['cost_status']='private' if private else 'known'
     data['url']=f"/api/v1/assets/{asset.id.removeprefix('asset/')}/file"
     data['display_title']=asset.title.get(lang) or asset.title.get('en')
+    # DAU-8 : version de la fiche de l'univers suivie par l'image (jamais son texte) ; None : la charte commune.
+    used=asset.generation_parameters.get('art_direction')
+    data['art_direction']={'revision':used['revision'],'source':used['source']} if used else None
     return data
 
 

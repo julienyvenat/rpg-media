@@ -3,6 +3,8 @@ from string import Formatter
 
 from rpg_media.providers.images import ImageRequest, ProviderError
 
+from .art_direction import compose
+
 FORMATS = {"portrait":(1024,1024),"scene":(1536,1024),"battlemap":(1024,1024),"cover":(1024,1536),"map":(1536,1024)}
 
 
@@ -15,6 +17,9 @@ class Style:
     universe_ref: str | None = None
     # Types d'image auxquels le style s'applique ; None : tous.
     supported_types: tuple[str,...] | None = None
+    # Type de vue de la charte (EX-DA-1), gardé sous la fiche de l'univers qui en remplace le rendu (DAU-6) ; None : le
+    # style n'est qu'un rendu, remplacé en entier.
+    view: str | None = None
 
 
 # Cartes (CDC « Direction artistique », EX-DA-1) : vue aérienne oblique peinte pour le monde et les régions,
@@ -22,19 +27,28 @@ class Style:
 PRESETS = (
     Style("style/fantasy",{"en":"Fantasy painting","fr":"Peinture fantastique"},"Fantasy illustration, painterly lighting. {prompt}"),
     Style("style/ink",{"en":"Ink drawing","fr":"Dessin à l'encre"},"Black ink illustration with clear silhouettes. {prompt}"),
-    Style("style/tactical",{"en":"Tactical map","fr":"Carte tactique"},"Orthographic top-down map, no perspective, no text, no grid. {prompt}"),
+    Style("style/tactical",{"en":"Tactical map","fr":"Carte tactique"},"Orthographic top-down map, no perspective, no text, no grid. {prompt}",
+          view="Orthographic top-down map, no perspective, no text, no grid."),
     Style("style/world-map",{"en":"World map","fr":"Carte du monde"},
           "Painted world map, oblique aerial view from high above, continents, seas, relief and regions, "
-          "dramatic lighting, no text, no labels, no grid. {prompt}",version=2,supported_types=("map",)),
+          "dramatic lighting, no text, no labels, no grid. {prompt}",version=2,supported_types=("map",),
+          view="World map, oblique aerial view from high above, continents, seas, relief and regions, "
+               "no text, no labels, no grid."),
     Style("style/region-map",{"en":"Region map","fr":"Carte de région"},
           "Painted region map, oblique aerial view, terrain, rivers, roads, settlements and landmarks, "
-          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("map",)),
+          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("map",),
+          view="Region map, oblique aerial view, terrain, rivers, roads, settlements and landmarks, "
+               "no text, no labels, no grid."),
     Style("style/place-map",{"en":"Location map","fr":"Plan de lieu"},
           "Painted location map, top-down view from directly above, readable floor plan of the place, "
-          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("map",)),
+          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("map",),
+          view="Location map, top-down view from directly above, readable floor plan of the place, "
+               "no text, no labels, no grid."),
     Style("style/battlemap",{"en":"Battle map","fr":"Battlemap"},
           "Painted battle map, top-down view from directly above, no perspective, readable terrain and obstacles, "
-          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("battlemap",)),
+          "dramatic lighting, no text, no labels, no grid. {prompt}",supported_types=("battlemap",),
+          view="Battle map, top-down view from directly above, no perspective, readable terrain and obstacles, "
+               "no text, no labels, no grid."),
 )
 
 # Style appliqué quand la génération d'une carte n'en précise aucun.
@@ -58,12 +72,19 @@ class StyleCatalog:
         return [s for s in self.styles if s.universe_ref in (None,universe_ref)
                 and (type is None or s.supported_types is None or type in s.supported_types)]
 
-    def apply(self, request: ImageRequest, style_id: str | None, universe_ref=None):
+    def apply(self, request: ImageRequest, style_id: str | None, universe_ref=None, art=None):
+        """`art` : fiche de l'univers (art_direction.py) ; elle remplace le rendu du style, jamais son type de vue."""
         style_id = style_id or DEFAULT_STYLES.get(request.type)
-        if style_id is None:
+        style = None
+        if style_id is not None:
+            choices=[s for s in self.list(universe_ref,request.type) if s.id==style_id]
+            if not choices:
+                raise ProviderError("style_not_found")
+            style=next((s for s in choices if s.universe_ref==universe_ref),choices[0])
+        if art is not None:
+            prompt=" ".join(part for part in (style.view if style else None, compose(art), request.prompt) if part)
+        elif style is not None:
+            prompt=style.prompt_template.format(prompt=request.prompt)
+        else:
             return request, None
-        choices=[s for s in self.list(universe_ref,request.type) if s.id==style_id]
-        if not choices:
-            raise ProviderError("style_not_found")
-        style=next((s for s in choices if s.universe_ref==universe_ref),choices[0])
-        return request.model_copy(update={"prompt":style.prompt_template.format(prompt=request.prompt)}), style
+        return request.model_copy(update={"prompt":prompt}), style

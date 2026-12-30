@@ -1,0 +1,143 @@
+"""Fiche « direction artistique » de l'univers, appliquée à chaque génération d'image (CDC « Direction artistique par
+univers », lot 1 : DAU-5, DAU-6, DAU-8).
+
+rpg-media lit la partie « images » de la fiche auprès du codex (`GET /api/v1/universes/{slug}/art-direction/generation`,
+réservé au compte `service/media`), avec un jeton de service d'audience `rpg-codex`. Elle remplace le rendu des styles
+fixes ; le type de vue des cartes reste celui de la charte (styles.py). Fiche absente, vide ou invalide, codex injoignable
+ou grant manquant : aucune fiche, la charte s'applique telle quelle (§7 Repli) et la génération continue.
+
+Le texte de la fiche n'entre que dans la consigne du modèle, jamais dans une vue : le média n'en garde que la révision et
+l'empreinte de la partie appliquée (§7 Sécurité). Textes FR et EN : l'anglais, sinon le français.
+"""
+import hashlib
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from urllib.parse import quote
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .observability import current_request_id
+from .service_token import ServiceTokenProvider
+
+log = logging.getLogger("rpg.media")
+
+UNIVERSE = re.compile(r"codex:universe/([a-z0-9]+(?:[_-][a-z0-9]+)*)")
+MAX_TEXT = 2000
+MAX_RESPONSE_BYTES = 65536
+
+
+class Localized(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    en: str | None = Field(default=None, max_length=MAX_TEXT)
+    fr: str | None = Field(default=None, max_length=MAX_TEXT)
+
+    def text(self):
+        for value in (self.en, self.fr):
+            value = " ".join((value or "").split())
+            if value:
+                return value
+        return None
+
+
+class ImagesPart(BaseModel):
+    model_config = ConfigDict(extra="ignore")  # `references` : pas encore passées au modèle
+    style: Localized | None = None
+    palette: list[str] = Field(default_factory=list, max_length=8)
+    avoid: Localized | None = None
+
+
+class Sheet(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    revision: int | None = Field(ge=1, strict=True)
+    source: str = Field(pattern=r"^(universe|campaign)$")
+    images: ImagesPart
+
+
+@dataclass(frozen=True)
+class ArtDirection:
+    """Partie « images » appliquée : au moins un élément non vide."""
+    revision: int
+    source: str
+    style: str | None
+    palette: tuple[str, ...]
+    avoid: str | None
+
+    @classmethod
+    def read(cls, value):
+        """Réponse du codex -> fiche à appliquer, ou None (vide ou invalide : la charte)."""
+        try:
+            sheet = Sheet.model_validate(value)
+        except (ValidationError, TypeError, ValueError):
+            return None
+        images = sheet.images
+        if sheet.revision is None or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in images.palette):
+            return None
+        art = cls(sheet.revision, sheet.source, images.style.text() if images.style else None, tuple(images.palette),
+                  images.avoid.text() if images.avoid else None)
+        return art if art.style or art.palette or art.avoid else None
+
+    def used(self):
+        """Ce que le média garde (DAU-8) : révision, fiche lue et empreinte de la partie appliquée, jamais son texte."""
+        applied = json.dumps([self.style, list(self.palette), self.avoid], ensure_ascii=False, separators=(",", ":"))
+        return {"revision": self.revision, "source": self.source,
+                "images_sha256": hashlib.sha256(applied.encode()).hexdigest()}
+
+
+def compose(art: ArtDirection) -> str:
+    """Consigne du modèle tirée de la fiche, à la place du rendu des styles fixes."""
+    parts = []
+    if art.style:
+        parts.append(f"Art direction: {art.style.rstrip('.')}.")
+    if art.palette:
+        parts.append("Color palette: " + ", ".join(art.palette) + ".")
+    if art.avoid:
+        parts.append(f"Avoid: {art.avoid.rstrip('.')}.")
+    return " ".join(parts)
+
+
+async def no_art_direction(universe_ref, campaign_ref):
+    return None
+
+
+class CodexArtDirection:
+    """Lecture de la fiche auprès du codex ; toute erreur donne None, journalisée sans contenu."""
+
+    def __init__(self, origin, hub_origin, secret_file, *, transport=None, timeout=3.0):
+        self.origin = (origin or "").rstrip("/")
+        self.transport, self.timeout = transport, timeout
+        self.token = ServiceTokenProvider(hub_origin.rstrip("/"), secret_file, transport=transport,
+                                          audience="rpg-codex", scopes=["codex:read"]) if self.origin else None
+
+    @classmethod
+    def from_env(cls, transport=None):
+        """`MEDIA_CODEX_ORIGIN` vide ou sans secret hub : pas de lecture, la charte s'applique."""
+        origin, secret = os.environ.get("MEDIA_CODEX_ORIGIN", ""), os.environ.get("MEDIA_HUB_SECRET_FILE")
+        if not origin or not secret:
+            return no_art_direction
+        return cls(origin, os.environ.get("MEDIA_HUB_ORIGIN", "https://hub.jdr.yvenat.eu"), secret, transport=transport)
+
+    async def __call__(self, universe_ref, campaign_ref):
+        match = UNIVERSE.fullmatch(universe_ref or "")
+        if self.token is None or match is None:
+            return None
+        try:
+            token = await self.token()
+            params = {"campaign_ref": campaign_ref} if campaign_ref else None
+            request_id = current_request_id()
+            async with httpx.AsyncClient(timeout=self.timeout, trust_env=False, follow_redirects=False,
+                                         transport=self.transport) as client:
+                response = await client.get(
+                    f"{self.origin}/api/v1/universes/{quote(match.group(1))}/art-direction/generation", params=params,
+                    headers={"Authorization": "Bearer " + token, **({"X-Request-ID": request_id} if request_id else {})})
+            if response.status_code != 200 or len(response.content) > MAX_RESPONSE_BYTES:
+                raise ValueError(f"status {response.status_code}")
+            art = ArtDirection.read(response.json())
+        except Exception as error:
+            log.warning("Art direction unavailable, common charter applied",
+                        extra={"event": "art_direction_unavailable", "error_type": type(error).__name__})
+            return None
+        return art

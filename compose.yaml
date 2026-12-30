@@ -36,6 +36,7 @@ services:
       MEDIA_JWT_ISSUER: ${MEDIA_JWT_ISSUER:-https://hub.jdr.yvenat.eu}
       MEDIA_JWKS_URL: ${MEDIA_JWKS_URL:-https://hub.jdr.yvenat.eu/.well-known/jwks.json}
       MEDIA_HUB_ORIGIN: ${MEDIA_HUB_ORIGIN:-https://hub.jdr.yvenat.eu}
+      MEDIA_CODEX_ORIGIN: ${MEDIA_CODEX_ORIGIN:-}
       MEDIA_HUB_TOKEN_FILE: /run/hub-identity/hub.token
       MEDIA_ALLOWED_HOSTS: ${MEDIA_HOST:-media.jdr.yvenat.eu},${MEDIA_HOST:-media.jdr.yvenat.eu}:*
       MEDIA_BUDGET_EUR: ${MEDIA_BUDGET_EUR:-0}
