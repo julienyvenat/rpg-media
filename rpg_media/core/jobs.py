@@ -21,7 +21,7 @@ from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.animation import MAX_SECONDS as ANIMATION_MAX_SECONDS, AnimationProvider, AnimationRequest, validate_video
 from rpg_media.providers.images import (CloudflareImageProvider, FakeImageProvider, ImageProvider, ImageRequest,
-                                        OpenRouterImageProvider, ProviderError)
+                                        OpenRouterImageProvider, PROMPT_MAX, ProviderError)
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.local_gpu import LocalGpu, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider
@@ -33,6 +33,7 @@ from .game_activity import GameActivity
 from .sante import AI_PROVIDERS
 from .models import Asset, BudgetReservation, CampaignMediaPolicy, CloudflareNeurons, Job, LiveSpeechSpend
 from .storage import AssetStore
+from .art_direction import no_art_direction
 from .styles import StyleCatalog
 from .personal import PersonalModel, PersonalReservation, credential_cipher, personal_view
 from rpg_media.providers.personal_image import PersonalImageProvider, validate_personal_key
@@ -176,8 +177,10 @@ def committed_micros(session):
 class JobQueue:
     def __init__(self, store: AssetStore, providers: dict[str, ImageProvider | SpeechProvider], *,
                  membership: Membership = unavailable_membership, limits: Limits = Limits(), styles=None, voices=None,
-                 game_activity=None):
+                 game_activity=None, art_directions=None):
         self.store, self.providers, self.membership, self.limits = store, providers, membership, limits
+        # Fiche « direction artistique » de l'univers, lue à chaque génération d'image (art_direction.py, DAU-5).
+        self.art_directions = art_directions or no_art_direction
         # Partie en cours ? (musique générée, MG-3) ; sans contrôle configuré, la musique locale attend toujours.
         self.game_activity = game_activity or GameActivity(None, None)
         self.background_hold = 0.0
@@ -556,14 +559,19 @@ class JobQueue:
             raise JobError('reference_not_found')
         return self.store.blob_path(asset).read_bytes()
 
-    def prepared(self, generation: Generation, principal, personal_provider=None):
+    def prepared(self, generation: Generation, principal, personal_provider=None, art=None):
         provider = personal_provider or self.providers.get(generation.provider)
         if provider is None:
             raise JobError("provider_unavailable")
         if generation.image is not None:
             if not isinstance(provider,ImageProvider):
                 raise JobError("unsupported_operation")
-            image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
+            image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref, art)
+            if art is not None and len(image.prompt) > PROMPT_MAX:
+                # §7 : une demande que la charte accepte n'échoue jamais à cause de la fiche ; trop longue avec elle,
+                # elle part sous la charte.
+                art = None
+                image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
             image = ImageRequest.model_validate(image.model_dump())
             requests=[image]
             content={"image":image.model_dump(mode="json"),"input_prompt":generation.image.prompt}
@@ -617,6 +625,10 @@ class JobQueue:
             "provider_version": provider.config_version, "provenance": generation.provenance,
             "owner_sub": principal["sub"],
         }
+        if art is not None:
+            # DAU-8 : la version de la fiche entre dans l'empreinte (nouvelle fiche, nouveau job) ; absente sous la
+            # charte, pour que les empreintes d'avant le lot 1 restent les mêmes.
+            payload["art_direction"] = art.used()
         if generation.personal_model_id:
             payload["personal_model_id"] = generation.personal_model_id
             payload["personal_version"] = personal_provider.config_version
@@ -644,7 +656,19 @@ class JobQueue:
             generation = generation.model_copy(update={'provider': 'personal-openrouter', 'model': personal.model})
         else:
             provider = None
-        provider, requests, payload, fingerprint = self.prepared(generation, principal, provider)
+        art = None
+        # Fiche lue pour un compte de service (préparation, MJ IA), une carte que le codex demande pour le créateur après
+        # avoir vérifié ses droits sur l'univers (délégant service/codex, universe_maps.py), ou une demande de campagne :
+        # media a vérifié l'appartenance et le codex que la campagne est liée à l'univers. Un compte sans campagne n'a
+        # aucun lien prouvé avec l'univers : ni la fiche ni sa révision ne lui parviennent (§7 Sécurité).
+        if generation.image is not None and generation.universe_ref and (
+                principal.get("token_use") == "service" or generation.campaign_ref
+                or (delegator or {}).get("sub") == "service/codex"):
+            try:
+                art = await self.art_directions(generation.universe_ref, generation.campaign_ref)
+            except Exception:
+                art = None  # §7 Repli : sans fiche lisible, la charte commune
+        provider, requests, payload, fingerprint = self.prepared(generation, principal, provider, art)
         # Persist only authorization context, never JWTs or provider credentials.
         identity = {key:principal[key] for key in ("sub", "token_use", "campaigns")}
         if prepare:
@@ -1038,6 +1062,8 @@ class JobQueue:
                     raise JobError("provider_contract_violation")
                 parameters={"provider_config_version":provider.config_version, "style":payload["style"],
                             "request":request.model_dump(mode="json")}
+                if payload.get("art_direction"):
+                    parameters["art_direction"] = payload["art_direction"]
                 if personal:
                     parameters["payer"] = "personal"
                 if payload.get("preparation"):

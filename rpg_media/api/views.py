@@ -8,6 +8,11 @@ class LocalizedText(BaseModel):
     fr: str | None
 
 
+class ArtDirectionUsed(BaseModel):
+    revision: int
+    source: Literal['universe','campaign']
+
+
 class AssetView(BaseModel):
     id: str
     type: Literal['portrait','scene','battlemap','cover','map','voice','music','animation']
@@ -29,6 +34,8 @@ class AssetView(BaseModel):
     revealed: bool
     visibility_version: int
     url: str
+    # CDC Direction artistique par univers, DAU-8 : version de la fiche suivie ; None sous la charte commune.
+    art_direction: ArtDirectionUsed | None = None
 
 
 class AssetPage(BaseModel):

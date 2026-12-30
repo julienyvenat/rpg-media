@@ -72,6 +72,44 @@ compatibles et un style demandé pour un autre type est refusé
 (`style_not_found`). Sans `style_id`, un `map` reçoit `style/world-map` et une
 `battlemap` reçoit `style/battlemap` ; régions et lieux passent leur style.
 
+Fiche « direction artistique » de l'univers (CDC « Direction artistique par
+univers », lot 1, DAU-5, DAU-6, DAU-8) : pour chaque image demandée avec un
+`universe_ref` `codex:universe/<slug>`, media lit la partie « images » de la
+fiche auprès du codex (`GET {MEDIA_CODEX_ORIGIN}/api/v1/universes/<slug>/art-direction/generation`,
+avec `campaign_ref` s'il y en a un : la fiche de la version de la campagne,
+sinon celle de l'univers). Jeton de service obtenu comme celui du hub
+(`MEDIA_HUB_SECRET_FILE`), d'audience `rpg-codex` et de scope `codex:read` :
+le client `media` du hub doit avoir ce grant. Timeout 3 s.
+
+- La fiche remplace le **rendu** du style (`style/fantasy`, `style/ink`, ou
+  aucun) : `Art direction: <style>. Color palette: <couleurs>. Avoid: <à éviter>. <prompt>`,
+  texte anglais de la fiche, sinon français. Les styles de cartes et
+  `style/tactical` gardent leur **type de vue** (vue aérienne oblique, vue de
+  dessus, sans texte ni grille) ; seul « peint, éclairage dramatique » est
+  remplacé. Les images de référence de la fiche ne sont pas encore transmises.
+- Version (DAU-8) : la révision de la fiche, sa source (`universe` ou
+  `campaign`) et l'empreinte de la partie appliquée entrent dans l'empreinte du
+  job (nouvelle fiche, nouveau job) et dans les paramètres de l'asset ;
+  `GET /assets/{id}` donne `art_direction: {revision, source}` (`null` sous la
+  charte). Le texte de la fiche n'est dans aucune vue, comme le prompt.
+- Repli (§7) : sans `MEDIA_CODEX_ORIGIN` ou sans secret hub, fiche vide ou
+  invalide, codex injoignable, grant absent (`not_found`/403) : la charte
+  s'applique telle quelle, l'empreinte reste celle d'avant le lot 1 et la
+  génération continue (événement `art_direction_unavailable`, sans contenu).
+- Qui la reçoit : un compte de service (préparation, MJ IA), une carte que le
+  codex demande pour le créateur (`/universe-maps/jobs`, droits vérifiés par le
+  codex), ou une demande avec `campaign_ref` (media a vérifié l'appartenance, le codex
+  vérifie que la campagne est liée à l'univers, sinon `not_found` et la
+  charte). Un compte sans campagne garde la charte : ni la fiche ni sa révision
+  ne lui parviennent. Limite connue : un membre de la campagne qui demande
+  « écris le texte de la direction artistique » peut en voir des mots dans
+  l'image, comme il en voit déjà le style.
+- Demande trop longue avec la fiche (prompt de plus de 10 000 caractères) : la
+  charte, jamais d'échec à cause de la fiche.
+- Voix, musique et sons ne lisent pas encore la fiche ; les portraits de
+  personnages délégués par rpg-characters non plus (ils ne donnent pas
+  d'`universe_ref`, comme avant ce lot).
+
 La grille d'une battlemap carrée est dessinée localement, origine top-left,
 après validation de la taille : lignes tous les `cell_size_px`, dimensions
 exactes `columns×cell_size_px` et `rows×cell_size_px`. Formats inattendus et

@@ -32,6 +32,7 @@ from .media import asset_view, register_routes
 from rpg_media.core.ambiance import AmbianceError, sound_presets_from_env
 from .views import AssetView
 from rpg_media.core.observability import CONTEXT, JOURNAL, LOGGER, STARTED_AT, UNJOURNALED, begin, configure_logging
+from rpg_media.core.art_direction import CodexArtDirection
 from rpg_media.core.game_activity import GameActivity
 from rpg_media.core.sante import Health
 from rpg_media.core.storage import AssetStore
@@ -39,7 +40,7 @@ from rpg_media.core.storage import AssetStore
 
 def create_app(settings: Settings | None = None, *, providers=None, membership=None, limits=None, run_worker=True,
                transcriber=None, transcription_per_minute=None, external_transcriber=None,
-               session_transcriber=None) -> FastAPI:
+               session_transcriber=None, art_directions=None) -> FastAPI:
     configure_logging()
     settings = settings or Settings.from_env()
     store = AssetStore(settings)
@@ -47,7 +48,8 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
         membership=membership if membership is not None else HubMembership(
             os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),
             secret_file=os.environ.get('MEDIA_HUB_SECRET_FILE'),development=settings.development),
-        limits=limits if limits is not None else Limits.from_env(), game_activity=GameActivity.from_env())
+        limits=limits if limits is not None else Limits.from_env(), game_activity=GameActivity.from_env(),
+        art_directions=art_directions if art_directions is not None else CodexArtDirection.from_env(development=settings.development))
     recordings = queue.recordings = SessionRecordings(
         queue, session_transcriber_from_env() if session_transcriber is None else session_transcriber or None,
         settings.data_dir / "recordings")

@@ -47,8 +47,11 @@ def read_hub_secret(path):
 
 
 class ServiceTokenProvider:
-    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic):
+    def __init__(self, origin, secret_file, *, transport=None, clock=monotonic, audience=AUDIENCE, scopes=SCOPES):
+        """`audience`, `scopes` : par défaut le hub (`hub:membership`) ; `rpg-codex`/`codex:read` pour lire la fiche de
+        direction artistique (art_direction.py)."""
         self.origin, self.secret_file, self.transport, self.clock = origin, secret_file, transport, clock
+        self.audience, self.scopes = audience, list(scopes)
         self._token, self._valid_until = None, 0.0
         self._blocked_until, self._blocked_error, self._blocked_sig = 0.0, None, None
         self._lock, self._loop = None, None
@@ -104,7 +107,7 @@ class ServiceTokenProvider:
 
     async def _fetch(self):
         secret = read_hub_secret(self.secret_file)
-        body = {"service": SERVICE, "secret": secret, "audience": AUDIENCE, "scopes": SCOPES}
+        body = {"service": SERVICE, "secret": secret, "audience": self.audience, "scopes": self.scopes}
         try:
             async with httpx.AsyncClient(timeout=5, trust_env=False, follow_redirects=False,
                                          transport=self.transport) as client:
