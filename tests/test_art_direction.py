@@ -248,3 +248,25 @@ def test_codex_origin_is_https_or_local_http_in_development(tmp_path, codex, dev
         CodexArtDirection(codex, "https://hub.test", secret_file(tmp_path), development=development)
     assert CodexArtDirection("http://127.0.0.1:8002/", "http://localhost:1", secret_file(tmp_path), development=True).origin \
         == "http://127.0.0.1:8002"
+
+
+def test_a_member_without_campaign_never_gets_a_universe_sheet(media):
+    """Revue : sans campagne, un compte quelconque n'a aucun lien prouvé avec l'univers ; la fiche n'est pas lue et
+    l'asset ne trahit ni son existence ni sa révision. Avec une campagne, media a vérifié l'appartenance et le codex
+    vérifie que la campagne est liée à l'univers (sinon `not_found`, donc la charte)."""
+    client, key, reader = media
+    response = submit(client, key, campaign_ref=None)
+    assert response.status_code == 202, response.text
+    request = stored(client, response.json()["id"])
+    assert reader.calls == [] and "art_direction" not in request
+    assert request["image"]["prompt"] == "An old lighthouse keeper"
+
+
+def test_a_sheet_that_would_overflow_the_prompt_leaves_the_charter(media):
+    """Revue : une demande que la charte accepte n'échoue jamais à cause de la fiche (§7)."""
+    client, key, _ = media
+    long = "x" * 9950
+    response = submit(client, key, image={"type": "portrait", "prompt": long, "width": 64, "height": 64})
+    assert response.status_code == 202, response.text
+    request = stored(client, response.json()["id"])
+    assert request["image"]["prompt"] == long and "art_direction" not in request

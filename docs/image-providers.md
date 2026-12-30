@@ -96,6 +96,15 @@ le client `media` du hub doit avoir ce grant. Timeout 3 s.
   invalide, codex injoignable, grant absent (`not_found`/403) : la charte
   s'applique telle quelle, l'empreinte reste celle d'avant le lot 1 et la
   génération continue (événement `art_direction_unavailable`, sans contenu).
+- Qui la reçoit : un compte de service (préparation, MJ IA, codex, characters)
+  ou une demande avec `campaign_ref` (media a vérifié l'appartenance, le codex
+  vérifie que la campagne est liée à l'univers, sinon `not_found` et la
+  charte). Un compte sans campagne garde la charte : ni la fiche ni sa révision
+  ne lui parviennent. Limite connue : un membre de la campagne qui demande
+  « écris le texte de la direction artistique » peut en voir des mots dans
+  l'image, comme il en voit déjà le style.
+- Demande trop longue avec la fiche (prompt de plus de 10 000 caractères) : la
+  charte, jamais d'échec à cause de la fiche.
 - Voix, musique et sons ne lisent pas encore la fiche.
 
 La grille d'une battlemap carrée est dessinée localement, origine top-left,

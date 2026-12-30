@@ -21,7 +21,7 @@ from sqlmodel import Session, SQLModel, select
 
 from rpg_media.providers.animation import MAX_SECONDS as ANIMATION_MAX_SECONDS, AnimationProvider, AnimationRequest, validate_video
 from rpg_media.providers.images import (CloudflareImageProvider, FakeImageProvider, ImageProvider, ImageRequest,
-                                        OpenRouterImageProvider, ProviderError)
+                                        OpenRouterImageProvider, PROMPT_MAX, ProviderError)
 from rpg_media.providers.registry import image_provider_key
 from rpg_media.providers.openrouter_speech import OpenRouterSpeechProvider
 from rpg_media.providers.local_gpu import LocalGpu, LocalImageProvider, LocalMusicProvider, LocalSpeechProvider
@@ -567,6 +567,11 @@ class JobQueue:
             if not isinstance(provider,ImageProvider):
                 raise JobError("unsupported_operation")
             image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref, art)
+            if art is not None and len(image.prompt) > PROMPT_MAX:
+                # §7 : une demande que la charte accepte n'échoue jamais à cause de la fiche ; trop longue avec elle,
+                # elle part sous la charte.
+                art = None
+                image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref)
             image = ImageRequest.model_validate(image.model_dump())
             requests=[image]
             content={"image":image.model_dump(mode="json"),"input_prompt":generation.image.prompt}
@@ -652,7 +657,11 @@ class JobQueue:
         else:
             provider = None
         art = None
-        if generation.image is not None and generation.universe_ref:
+        # Fiche lue pour un compte de service (préparation, MJ IA, codex, characters) ou une demande de campagne : media
+        # a vérifié l'appartenance et le codex que la campagne est liée à l'univers. Un compte sans campagne n'a aucun
+        # lien prouvé avec l'univers : ni la fiche ni sa révision ne lui parviennent (§7 Sécurité).
+        if generation.image is not None and generation.universe_ref and (
+                principal.get("token_use") == "service" or generation.campaign_ref):
             try:
                 art = await self.art_directions(generation.universe_ref, generation.campaign_ref)
             except Exception:
