@@ -367,7 +367,7 @@ def register_routes(app, queue, store):
     @app.get('/api/v1/assets',response_model=AssetPage)
     async def assets(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
                campaign_ref:str|None=Query(default=None,max_length=200),
-               type:Literal['portrait','scene','battlemap','cover','map','voice','music','animation']|None=None,
+               type:Literal['portrait','scene','battlemap','cover','map','item','voice','music','animation']|None=None,
                revealed:bool|None=None,
                lang:Literal['en','fr']='en',limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),
                principal=Depends(read_principal)):
@@ -379,7 +379,7 @@ def register_routes(app, queue, store):
 
     @app.get('/api/v1/styles',response_model=StylePage)
     def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),
-               type:Literal['portrait','scene','battlemap','cover','map']|None=None,lang:Literal['en','fr']='en',
+               type:Literal['portrait','scene','battlemap','cover','map','item']|None=None,lang:Literal['en','fr']='en',
                limit:int=Query(default=50,ge=1,le=200),offset:int=Query(default=0,ge=0),principal=Depends(read_principal)):
         response.headers['Cache-Control']='no-store'
         return styles_view(queue,universe_ref,type,lang,limit,offset)

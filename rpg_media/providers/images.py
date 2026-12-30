@@ -52,7 +52,7 @@ PROMPT_MAX = 10000
 class ImageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # "map" : carte d'un univers (codex, CDC « Créer un univers par chat », lot 6), vue de dessus sans grille.
-    type: Literal["portrait", "scene", "battlemap", "cover", "map"]
+    type: Literal["portrait", "scene", "battlemap", "cover", "map", "item"]
     prompt: str = Field(min_length=1, max_length=PROMPT_MAX)
     width: int = Field(ge=16, le=2048)
     height: int = Field(ge=16, le=2048)

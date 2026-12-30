@@ -5,7 +5,9 @@ from rpg_media.providers.images import ImageRequest, ProviderError
 
 from .art_direction import compose
 
-FORMATS = {"portrait":(1024,1024),"scene":(1536,1024),"battlemap":(1024,1024),"cover":(1024,1536),"map":(1536,1024)}
+FORMATS = {"portrait":(1024,1024),"scene":(1536,1024),"battlemap":(1024,1024),"cover":(1024,1536),"map":(1536,1024),
+         # Objet seul (planche de référence, CDC Direction artistique par univers, lot 2).
+         "item":(1024,1024)}
 
 
 @dataclass(frozen=True)

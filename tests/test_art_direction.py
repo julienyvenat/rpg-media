@@ -285,3 +285,23 @@ def test_a_world_map_asked_by_the_codex_for_its_creator_follows_the_sheet(media,
     request = stored(client, response.json()["id"])
     assert reader.calls == [(body()["universe_ref"], None)] and request["art_direction"]["revision"] == 3
     assert "oblique aerial view" in request["image"]["prompt"] and "Dark engraving" in request["image"]["prompt"]
+
+
+def test_an_item_image_follows_the_sheet_like_the_other_types(media):
+    """Lot 2 (planche de référence, DAU-6) : un objet est une image `item`, carrée, qui suit la fiche de l'univers."""
+    from rpg_media.core.styles import FORMATS
+    assert FORMATS["item"] == (1024, 1024)
+    assert apply(type="item", art=fiche(GOTHIC), prompt="A brass lantern").removesuffix("A brass lantern") == \
+        apply(art=fiche(GOTHIC)).removesuffix("An old lighthouse keeper")
+    client, key, _ = media
+    image = {"type": "item", "prompt": "A brass lantern", "width": 64, "height": 64}
+    response = submit(client, key, image=image)
+    assert response.status_code == 202, response.text
+    assert stored(client, response.json()["id"])["image"]["prompt"].startswith("Art direction: Dark engraving, mist.")
+    asyncio.run(client.app.state.queue.run_one())
+    gm = headers(key, role="gm")
+    asset_id = client.get(response.headers["location"], headers=gm).json()["asset_ids"][0].removeprefix("asset/")
+    asset = client.get(f"/api/v1/assets/{asset_id}", headers=gm).json()
+    assert (asset["type"], asset["art_direction"]) == ("item", {"revision": 3, "source": "universe"})
+    listed = client.get("/api/v1/assets", params={"type": "item"}, headers=gm)
+    assert listed.status_code == 200 and [row["id"] for row in listed.json()["items"]] == [asset["id"]]
