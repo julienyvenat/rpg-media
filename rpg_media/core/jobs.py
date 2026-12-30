@@ -657,11 +657,13 @@ class JobQueue:
         else:
             provider = None
         art = None
-        # Fiche lue pour un compte de service (préparation, MJ IA, codex, characters) ou une demande de campagne : media
-        # a vérifié l'appartenance et le codex que la campagne est liée à l'univers. Un compte sans campagne n'a aucun
-        # lien prouvé avec l'univers : ni la fiche ni sa révision ne lui parviennent (§7 Sécurité).
+        # Fiche lue pour un compte de service (préparation, MJ IA), une carte que le codex demande pour le créateur après
+        # avoir vérifié ses droits sur l'univers (délégant service/codex, universe_maps.py), ou une demande de campagne :
+        # media a vérifié l'appartenance et le codex que la campagne est liée à l'univers. Un compte sans campagne n'a
+        # aucun lien prouvé avec l'univers : ni la fiche ni sa révision ne lui parviennent (§7 Sécurité).
         if generation.image is not None and generation.universe_ref and (
-                principal.get("token_use") == "service" or generation.campaign_ref):
+                principal.get("token_use") == "service" or generation.campaign_ref
+                or (delegator or {}).get("sub") == "service/codex"):
             try:
                 art = await self.art_directions(generation.universe_ref, generation.campaign_ref)
             except Exception:

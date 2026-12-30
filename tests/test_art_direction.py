@@ -270,3 +270,18 @@ def test_a_sheet_that_would_overflow_the_prompt_leaves_the_charter(media):
     assert response.status_code == 202, response.text
     request = stored(client, response.json()["id"])
     assert request["image"]["prompt"] == long and "art_direction" not in request
+
+
+def test_a_world_map_asked_by_the_codex_for_its_creator_follows_the_sheet(media, monkeypatch):
+    """Seconde revue : les cartes du créateur passent par le codex (/universe-maps/jobs), soumises au nom du membre
+    avec `service/codex` pour délégant et sans campagne ; le codex a vérifié ses droits sur l'univers."""
+    from .test_character_portrait_contract import free_provider
+    from .test_universe_maps import active, body, codex
+    client, key, reader = media
+    client.app.state.queue.membership = active()
+    free_provider(client, monkeypatch)
+    response = client.post("/api/v1/universe-maps/jobs", json=body(), headers=codex(key, "media:generate"))
+    assert response.status_code == 202, response.text
+    request = stored(client, response.json()["id"])
+    assert reader.calls == [(body()["universe_ref"], None)] and request["art_direction"]["revision"] == 3
+    assert "oblique aerial view" in request["image"]["prompt"] and "Dark engraving" in request["image"]["prompt"]

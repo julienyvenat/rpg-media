@@ -96,8 +96,9 @@ le client `media` du hub doit avoir ce grant. Timeout 3 s.
   invalide, codex injoignable, grant absent (`not_found`/403) : la charte
   s'applique telle quelle, l'empreinte reste celle d'avant le lot 1 et la
   génération continue (événement `art_direction_unavailable`, sans contenu).
-- Qui la reçoit : un compte de service (préparation, MJ IA, codex, characters)
-  ou une demande avec `campaign_ref` (media a vérifié l'appartenance, le codex
+- Qui la reçoit : un compte de service (préparation, MJ IA), une carte que le
+  codex demande pour le créateur (`/universe-maps/jobs`, droits vérifiés par le
+  codex), ou une demande avec `campaign_ref` (media a vérifié l'appartenance, le codex
   vérifie que la campagne est liée à l'univers, sinon `not_found` et la
   charte). Un compte sans campagne garde la charte : ni la fiche ni sa révision
   ne lui parviennent. Limite connue : un membre de la campagne qui demande
@@ -105,7 +106,9 @@ le client `media` du hub doit avoir ce grant. Timeout 3 s.
   l'image, comme il en voit déjà le style.
 - Demande trop longue avec la fiche (prompt de plus de 10 000 caractères) : la
   charte, jamais d'échec à cause de la fiche.
-- Voix, musique et sons ne lisent pas encore la fiche.
+- Voix, musique et sons ne lisent pas encore la fiche ; les portraits de
+  personnages délégués par rpg-characters non plus (ils ne donnent pas
+  d'`universe_ref`, comme avant ce lot).
 
 La grille d'une battlemap carrée est dessinée localement, origine top-left,
 après validation de la taille : lignes tous les `cell_size_px`, dimensions
