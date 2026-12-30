@@ -214,9 +214,8 @@ def test_any_codex_failure_means_no_sheet(tmp_path, stack):
     assert asyncio.run(reader_for(tmp_path, stack)(UNIVERSE, None)) is None
 
 
-def test_no_codex_call_without_origin_or_valid_universe(tmp_path):
+def test_no_codex_call_without_a_valid_universe(tmp_path):
     stack = Stack()
-    assert asyncio.run(reader_for(tmp_path, stack, origin="")(UNIVERSE, None)) is None
     reader = reader_for(tmp_path, stack)
     for universe in ("codex:universe/../x", "universe/brumes", None):
         assert asyncio.run(reader(universe, None)) is None
@@ -229,3 +228,23 @@ def test_a_missing_hub_grant_means_no_sheet(tmp_path):
     secret = secret_file(tmp_path)
     reader = CodexArtDirection("https://codex.test", "https://hub.test", secret, transport=httpx.MockTransport(hub))
     assert asyncio.run(reader(UNIVERSE, None)) is None
+
+
+def test_without_codex_origin_or_hub_secret_nothing_is_read(monkeypatch, tmp_path):
+    from rpg_media.core.art_direction import no_art_direction
+    monkeypatch.delenv("MEDIA_CODEX_ORIGIN", raising=False)
+    monkeypatch.setenv("MEDIA_HUB_SECRET_FILE", str(secret_file(tmp_path)))
+    assert CodexArtDirection.from_env() is no_art_direction
+    monkeypatch.setenv("MEDIA_CODEX_ORIGIN", "https://codex.test")
+    monkeypatch.delenv("MEDIA_HUB_SECRET_FILE")
+    assert CodexArtDirection.from_env() is no_art_direction
+
+
+@pytest.mark.parametrize("codex,development", [
+    ("http://codex.test", True), ("http://127.0.0.1:8002", False), ("https://codex.test/api", False),
+    ("https://user@codex.test", False), ("ftp://codex.test", True)])
+def test_codex_origin_is_https_or_local_http_in_development(tmp_path, codex, development):
+    with pytest.raises(ValueError):
+        CodexArtDirection(codex, "https://hub.test", secret_file(tmp_path), development=development)
+    assert CodexArtDirection("http://127.0.0.1:8002/", "http://localhost:1", secret_file(tmp_path), development=True).origin \
+        == "http://127.0.0.1:8002"

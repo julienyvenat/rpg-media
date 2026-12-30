@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -103,26 +103,38 @@ async def no_art_direction(universe_ref, campaign_ref):
     return None
 
 
+def origin(url, development):
+    """Origine HTTPS sans chemin ; HTTP seulement vers la boucle locale en développement (comme le client du hub)."""
+    parts = urlsplit(url or "")
+    if (parts.path not in ("", "/") or parts.query or parts.fragment or "@" in parts.netloc or not parts.hostname
+            or not (parts.scheme == "https" or parts.scheme == "http" and development
+                    and parts.hostname in ("localhost", "127.0.0.1", "::1"))):
+        raise ValueError("Invalid origin")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 class CodexArtDirection:
     """Lecture de la fiche auprès du codex ; toute erreur donne None, journalisée sans contenu."""
 
-    def __init__(self, origin, hub_origin, secret_file, *, transport=None, timeout=3.0):
-        self.origin = (origin or "").rstrip("/")
+    def __init__(self, codex_origin, hub_origin, secret_file, *, transport=None, timeout=3.0, development=False):
+        """Origines invalides (HTTP hors boucle locale en développement, chemin…) : ValueError au démarrage."""
+        self.origin = origin(codex_origin, development)
         self.transport, self.timeout = transport, timeout
-        self.token = ServiceTokenProvider(hub_origin.rstrip("/"), secret_file, transport=transport,
-                                          audience="rpg-codex", scopes=["codex:read"]) if self.origin else None
+        self.token = ServiceTokenProvider(origin(hub_origin, development), secret_file, transport=transport,
+                                          audience="rpg-codex", scopes=["codex:read"])
 
     @classmethod
-    def from_env(cls, transport=None):
+    def from_env(cls, *, development=False, transport=None):
         """`MEDIA_CODEX_ORIGIN` vide ou sans secret hub : pas de lecture, la charte s'applique."""
-        origin, secret = os.environ.get("MEDIA_CODEX_ORIGIN", ""), os.environ.get("MEDIA_HUB_SECRET_FILE")
-        if not origin or not secret:
+        codex, secret = os.environ.get("MEDIA_CODEX_ORIGIN", ""), os.environ.get("MEDIA_HUB_SECRET_FILE")
+        if not codex or not secret:
             return no_art_direction
-        return cls(origin, os.environ.get("MEDIA_HUB_ORIGIN", "https://hub.jdr.yvenat.eu"), secret, transport=transport)
+        return cls(codex, os.environ.get("MEDIA_HUB_ORIGIN", "https://hub.jdr.yvenat.eu"), secret, transport=transport,
+                   development=development)
 
     async def __call__(self, universe_ref, campaign_ref):
         match = UNIVERSE.fullmatch(universe_ref or "")
-        if self.token is None or match is None:
+        if match is None:
             return None
         try:
             token = await self.token()

@@ -49,7 +49,7 @@ def create_app(settings: Settings | None = None, *, providers=None, membership=N
             os.environ.get('MEDIA_HUB_ORIGIN','https://hub.jdr.yvenat.eu'),os.environ.get('MEDIA_HUB_TOKEN_FILE'),
             secret_file=os.environ.get('MEDIA_HUB_SECRET_FILE'),development=settings.development),
         limits=limits if limits is not None else Limits.from_env(), game_activity=GameActivity.from_env(),
-        art_directions=art_directions if art_directions is not None else CodexArtDirection.from_env())
+        art_directions=art_directions if art_directions is not None else CodexArtDirection.from_env(development=settings.development))
     recordings = queue.recordings = SessionRecordings(
         queue, session_transcriber_from_env() if session_transcriber is None else session_transcriber or None,
         settings.data_dir / "recordings")
