@@ -89,10 +89,12 @@ class Reader:
     def __init__(self, value=GOTHIC):
         self.value, self.calls = value, []
 
-    async def __call__(self, universe_ref, campaign_ref):
-        self.calls.append((universe_ref, campaign_ref))
+    async def __call__(self, universe_ref, campaign_ref, subject_ref=None):
+        self.calls.append((universe_ref, campaign_ref) + ((subject_ref,) if subject_ref else ()))
         if isinstance(self.value, Exception):
             raise self.value
+        if callable(self.value):
+            return fiche(self.value(subject_ref))
         return fiche(self.value)
 
 
@@ -305,3 +307,165 @@ def test_an_item_image_follows_the_sheet_like_the_other_types(media):
     assert (asset["type"], asset["art_direction"]) == ("item", {"revision": 3, "source": "universe"})
     listed = client.get("/api/v1/assets", params={"type": "item"}, headers=gm)
     assert listed.status_code == 200 and [row["id"] for row in listed.json()["items"]] == [asset["id"]]
+
+
+# --- Lot 3 : précision de style par élément (DAU-12, §7) ------------------------------------------------------------
+
+SCAR = {"element_id": "npc/keeper", "mode": "complete", "revision": 2,
+        "text": {"fr": "Cicatrice en croix sur la joue", "en": "Cross-shaped scar on the cheek"}}
+EMPTY = GOTHIC | {"status": "none", "revision": None, "images": {"style": None, "references": [], "palette": [], "avoid": None}}
+
+
+def precise(sheet=GOTHIC, **changes):
+    return sheet | {"precision": SCAR | changes}
+
+
+def test_a_complete_precision_adds_to_the_sheet_and_a_replacing_one_takes_its_place():
+    assert apply(art=fiche(precise())) == ("Art direction: Dark engraving, mist. Color palette: #112233, #aabbcc. "
+                                           "Avoid: Couleurs vives. Subject style: Cross-shaped scar on the cheek. "
+                                           "An old lighthouse keeper")
+    replaced = apply(art=fiche(precise(mode="replace")))
+    assert replaced == "Subject style: Cross-shaped scar on the cheek. An old lighthouse keeper"
+    # Cartes : le type de vue de la charte reste, même quand la précision remplace la fiche (DAU-6).
+    view = apply(type="map", style_id="style/world-map", art=fiche(precise(mode="replace"))).lower()
+    assert "oblique aerial view" in view and "cross-shaped scar" in view and "dark engraving" not in view
+
+
+def test_a_precision_applies_even_without_a_sheet():
+    """Fiche vide : `complete` s'ajoute à la charte, `replace` prend la place de son rendu."""
+    charter = apply(style_id="style/fantasy")
+    completed = apply(style_id="style/fantasy", art=fiche(precise(EMPTY)))
+    assert completed == "Fantasy illustration, painterly lighting. Subject style: Cross-shaped scar on the cheek. " \
+                        "An old lighthouse keeper" and completed != charter
+    assert apply(style_id="style/fantasy", art=fiche(precise(EMPTY, mode="replace"))) == \
+        "Subject style: Cross-shaped scar on the cheek. An old lighthouse keeper"
+    assert apply(art=fiche(precise(EMPTY))) == "Subject style: Cross-shaped scar on the cheek. An old lighthouse keeper"
+
+
+@pytest.mark.parametrize("wrong", [{"mode": "merge"}, {"revision": "2"}, {"revision": None}, {"text": {"fr": "  "}},
+                                   {"text": "x"}, {"text": {"fr": "x" * 2001}}])
+def test_an_invalid_precision_leaves_the_sheet_or_the_charter(wrong):
+    """§7 Repli : la précision invalide est ignorée, la fiche (ou la charte) s'applique seule."""
+    assert apply(art=fiche(precise(**wrong))) == apply(art=fiche(GOTHIC))
+    assert fiche(precise(EMPTY, **wrong)) is None
+    assert fiche(GOTHIC | {"precision": None}) == fiche(GOTHIC)
+
+
+def test_the_used_part_keeps_the_precision_version_and_fingerprint_never_its_text():
+    used = fiche(precise()).used()
+    assert used["precision"]["revision"] == 2 and used["precision"]["mode"] == "complete"
+    assert "scar" not in json.dumps(used).lower() and "Cicatrice" not in json.dumps(used)
+    assert fiche(precise(text={"en": "Other"})).used()["precision"]["sha256"] != used["precision"]["sha256"]
+    assert fiche(GOTHIC).used() == {key: value for key, value in used.items() if key != "precision"}
+    assert set(fiche(GOTHIC).used()) == {"revision", "source", "images_sha256"}  # forme du lot 1, inchangée
+
+
+def keeper_only(subject_ref):
+    return precise() if subject_ref == "codex:npc/keeper" else GOTHIC
+
+
+def test_a_precision_on_one_npc_changes_only_its_rendering(media):
+    """Critère 2 : deux PNJ du même univers, un seul avec précision ; seule sa consigne la contient."""
+    client, key, reader = media
+    reader.value = keeper_only
+    keeper = submit(client, key, subject_ref="codex:npc/keeper")
+    sailor = submit(client, key, subject_ref="codex:npc/sailor",
+                    image={"type": "portrait", "prompt": "An old lighthouse keeper", "width": 64, "height": 64})
+    assert keeper.status_code == sailor.status_code == 202, keeper.text + sailor.text
+    assert reader.calls == [(UNIVERSE, "campaign/alpha", "codex:npc/keeper"), (UNIVERSE, "campaign/alpha", "codex:npc/sailor")]
+    first, second = stored(client, keeper.json()["id"]), stored(client, sailor.json()["id"])
+    assert "Cross-shaped scar" in first["image"]["prompt"] and "scar" not in second["image"]["prompt"].lower()
+    assert first["image"]["prompt"].replace("Subject style: Cross-shaped scar on the cheek. ", "") == second["image"]["prompt"]
+    assert first["art_direction"]["precision"]["revision"] == 2 and "precision" not in second["art_direction"]
+    assert "subject_ref" not in first and "subject_ref" not in second
+
+
+def test_without_a_precision_the_fingerprint_is_the_one_before_the_lot(media):
+    """Critère 4 : sans `subject_ref`, ou sans précision pour l'élément, même payload et même job qu'avant le lot."""
+    client, key, reader = media
+    plain = submit(client, key)
+    assert reader.calls == [(UNIVERSE, "campaign/alpha")]  # l'appel du lot 1, sans subject_ref
+    request = stored(client, plain.json()["id"])
+    assert "subject_ref" not in request and set(request["art_direction"]) == {"revision", "source", "images_sha256"}
+    assert submit(client, key, subject_ref="codex:npc/sailor").json()["id"] == plain.json()["id"]
+    reader.value = keeper_only
+    precise_job = submit(client, key, subject_ref="codex:npc/keeper").json()["id"]
+    assert precise_job != plain.json()["id"]
+    reader.value = lambda subject_ref: precise(revision=3, text={"en": "Burnt hands"})
+    assert submit(client, key, subject_ref="codex:npc/keeper").json()["id"] != precise_job  # nouvelle précision : nouveau job
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("codex down")])
+def test_an_unreachable_codex_or_unknown_element_keeps_the_generation_going(media, failure):
+    client, key, reader = media
+    reader.value = failure
+    response = submit(client, key, style_id="style/fantasy", subject_ref="codex:npc/missing")
+    assert response.status_code == 202, response.text
+    request = stored(client, response.json()["id"])
+    assert request["image"]["prompt"] == "Fantasy illustration, painterly lighting. An old lighthouse keeper"
+    assert "art_direction" not in request
+
+
+def test_a_precision_that_would_overflow_the_prompt_leaves_the_sheet_alone(media):
+    client, key, reader = media
+    reader.value = precise(text={"en": "y" * 2000})
+    prompt = "x" * 9800
+    response = submit(client, key, subject_ref="codex:npc/keeper",
+                      image={"type": "portrait", "prompt": prompt, "width": 64, "height": 64})
+    assert response.status_code == 202, response.text
+    request = stored(client, response.json()["id"])
+    assert request["image"]["prompt"].startswith("Art direction: Dark engraving") and "yyy" not in request["image"]["prompt"]
+    assert "precision" not in request["art_direction"]
+
+
+@pytest.mark.parametrize("subject", ["codex:faction/guild", "npc/keeper", "codex:npc/../x", "x" * 301])
+def test_a_malformed_subject_is_refused(media, subject):
+    client, key, reader = media
+    assert submit(client, key, subject_ref=subject).status_code == 422 and reader.calls == []
+
+
+def test_a_subject_is_for_images_only(media):
+    client, key, _ = media
+    speech = {"speech": {"text": "Bonjour", "lang": "fr", "format": "wav"}, "subject_ref": "codex:npc/keeper",
+              "campaign_ref": "campaign/alpha", "universe_ref": UNIVERSE, "provider": "fake-speech"}
+    assert client.post("/api/v1/speech", json=speech, headers=headers(key, role="gm", scope="media:generate")).status_code == 422
+
+
+def test_no_asset_view_carries_the_precision(media):
+    """Critère 3 : ni le texte ni l'existence d'une précision seule ne sortent dans une vue de job ou d'asset."""
+    client, key, reader = media
+    reader.value = precise(EMPTY)
+    response = submit(client, key, subject_ref="codex:npc/keeper")
+    asyncio.run(client.app.state.queue.run_one())
+    gm = headers(key, role="gm")
+    job = client.get(response.headers["location"], headers=gm)
+    asset_id = job.json()["asset_ids"][0].removeprefix("asset/")
+    asset = client.get(f"/api/v1/assets/{asset_id}", headers=gm)
+    assert asset.status_code == 200 and asset.json()["art_direction"] is None
+    for seen in (job.text, asset.text, client.get("/api/v1/assets", headers=gm).text):
+        assert "scar" not in seen.lower() and "Cicatrice" not in seen and "precision" not in seen
+
+
+def test_the_codex_client_asks_for_the_subject_precision(tmp_path):
+    stack = Stack(body=precise())
+    reader = reader_for(tmp_path, stack)
+    art = asyncio.run(reader(UNIVERSE, None, "codex:npc/keeper"))
+    assert art.precision.text == "Cross-shaped scar on the cheek" and art.precision.mode == "complete"
+    assert stack.reads[0].url.params["subject_ref"] == "codex:npc/keeper"
+    asyncio.run(reader(UNIVERSE, "campaign/alpha", "codex:faction/x"))  # pas un élément à précision : non transmis
+    assert "subject_ref" not in stack.reads[1].url.params and stack.reads[1].url.params["campaign_ref"] == "campaign/alpha"
+
+
+def test_a_player_never_gets_a_precision(media):
+    """§7 : un joueur peut générer une image de campagne ; il n'y lit jamais la précision d'un élément, et l'empreinte
+    de son job ne trahit pas qu'elle existe."""
+    client, key, reader = media
+    reader.value = keeper_only
+    player = headers(key, role="player", scope="media:generate")
+    body = {"image": {"type": "portrait", "prompt": "An old lighthouse keeper", "width": 64, "height": 64},
+            "campaign_ref": "campaign/alpha", "universe_ref": UNIVERSE, "provider": "fake-image"}
+    plain = client.post("/api/v1/images", json=body, headers=player)
+    aimed = client.post("/api/v1/images", json=body | {"subject_ref": "codex:npc/keeper"}, headers=player)
+    assert plain.status_code == aimed.status_code == 202, aimed.text
+    assert aimed.json()["id"] == plain.json()["id"] and reader.calls == [(UNIVERSE, "campaign/alpha")] * 2
+    assert "scar" not in stored(client, aimed.json()["id"])["image"]["prompt"].lower()

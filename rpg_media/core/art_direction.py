@@ -8,6 +8,11 @@ ou grant manquant : aucune fiche, la charte s'applique telle quelle (§7 Repli) 
 
 Le texte de la fiche n'entre que dans la consigne du modèle, jamais dans une vue : le média n'en garde que la révision et
 l'empreinte de la partie appliquée (§7 Sécurité). Textes FR et EN : l'anglais, sinon le français.
+
+Lot 3 (DAU-12) : avec `subject_ref` (le PNJ, le lieu ou la scène généré), le codex rend aussi la précision de style de
+l'élément. `complete` s'ajoute à la partie « images » (à la charte si la fiche est vide), `replace` la remplace pour cet
+élément. Précision invalide : ignorée, la fiche ou la charte s'applique seule. Sa révision et son empreinte entrent dans
+l'empreinte du job ; sans précision, rien ne change (mêmes jobs qu'avant le lot).
 """
 import hashlib
 import json
@@ -26,6 +31,7 @@ from .service_token import ServiceTokenProvider
 log = logging.getLogger("rpg.media")
 
 UNIVERSE = re.compile(r"codex:universe/([a-z0-9]+(?:[_-][a-z0-9]+)*)")
+SUBJECT = re.compile(r"codex:(?:npc|location|scene)/[a-z0-9]+(?:[_-][a-z0-9]+)*")
 MAX_TEXT = 2000
 MAX_RESPONSE_BYTES = 65536
 
@@ -50,6 +56,13 @@ class ImagesPart(BaseModel):
     avoid: Localized | None = None
 
 
+class PrecisionPart(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    mode: str = Field(pattern=r"^(complete|replace)$")
+    revision: int = Field(ge=1, strict=True)
+    text: Localized
+
+
 class Sheet(BaseModel):
     model_config = ConfigDict(extra="ignore")
     revision: int | None = Field(ge=1, strict=True)
@@ -58,13 +71,23 @@ class Sheet(BaseModel):
 
 
 @dataclass(frozen=True)
-class ArtDirection:
-    """Partie « images » appliquée : au moins un élément non vide."""
+class Precision:
+    """Précision de style de l'élément généré (lot 3)."""
     revision: int
+    mode: str
+    text: str
+
+
+@dataclass(frozen=True)
+class ArtDirection:
+    """Partie « images » appliquée et précision de l'élément : au moins un élément non vide. `revision` : None quand
+    seule la précision s'applique (fiche vide)."""
+    revision: int | None
     source: str
     style: str | None
     palette: tuple[str, ...]
     avoid: str | None
+    precision: Precision | None = None
 
     @classmethod
     def read(cls, value):
@@ -74,21 +97,46 @@ class ArtDirection:
         except (ValidationError, TypeError, ValueError):
             return None
         images = sheet.images
-        if sheet.revision is None or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in images.palette):
+        if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", color) for color in images.palette):
             return None
-        art = cls(sheet.revision, sheet.source, images.style.text() if images.style else None, tuple(images.palette),
-                  images.avoid.text() if images.avoid else None)
-        return art if art.style or art.palette or art.avoid else None
+        precision = None
+        try:
+            part = PrecisionPart.model_validate(value.get("precision"))
+            text = part.text.text()
+            precision = Precision(part.revision, part.mode, text) if text else None
+        except (ValidationError, TypeError, ValueError):
+            pass  # §7 Repli : sans précision lisible, la fiche seule
+        if sheet.revision is None or precision is not None and precision.mode == "replace":
+            art = cls(sheet.revision, sheet.source, None, (), None, precision)
+        else:
+            art = cls(sheet.revision, sheet.source, images.style.text() if images.style else None, tuple(images.palette),
+                      images.avoid.text() if images.avoid else None, precision)
+        return art if art.style or art.palette or art.avoid or art.precision else None
+
+    @property
+    def replaces_charter(self):
+        """La fiche, ou une précision qui la remplace, prend la place du rendu des styles fixes ; une précision qui
+        complète une fiche vide s'ajoute à la charte."""
+        return bool(self.style or self.palette or self.avoid or self.precision and self.precision.mode == "replace")
+
+    def without_precision(self):
+        art = ArtDirection(self.revision, self.source, self.style, self.palette, self.avoid)
+        return art if self.revision is not None and (art.style or art.palette or art.avoid) else None
 
     def used(self):
-        """Ce que le média garde (DAU-8) : révision, fiche lue et empreinte de la partie appliquée, jamais son texte."""
+        """Ce que le média garde (DAU-8) : révision, fiche lue et empreinte de la partie appliquée, jamais son texte ;
+        avec une précision, sa révision, son mode et son empreinte."""
         applied = json.dumps([self.style, list(self.palette), self.avoid], ensure_ascii=False, separators=(",", ":"))
-        return {"revision": self.revision, "source": self.source,
+        used = {"revision": self.revision, "source": self.source,
                 "images_sha256": hashlib.sha256(applied.encode()).hexdigest()}
+        if self.precision is not None:
+            used["precision"] = {"revision": self.precision.revision, "mode": self.precision.mode,
+                                 "sha256": hashlib.sha256(self.precision.text.encode()).hexdigest()}
+        return used
 
 
 def compose(art: ArtDirection) -> str:
-    """Consigne du modèle tirée de la fiche, à la place du rendu des styles fixes."""
+    """Consigne du modèle tirée de la fiche et de la précision de l'élément."""
     parts = []
     if art.style:
         parts.append(f"Art direction: {art.style.rstrip('.')}.")
@@ -96,10 +144,12 @@ def compose(art: ArtDirection) -> str:
         parts.append("Color palette: " + ", ".join(art.palette) + ".")
     if art.avoid:
         parts.append(f"Avoid: {art.avoid.rstrip('.')}.")
+    if art.precision:
+        parts.append(f"Subject style: {art.precision.text.rstrip('.')}.")
     return " ".join(parts)
 
 
-async def no_art_direction(universe_ref, campaign_ref):
+async def no_art_direction(universe_ref, campaign_ref, subject_ref=None):
     return None
 
 
@@ -132,18 +182,20 @@ class CodexArtDirection:
         return cls(codex, os.environ.get("MEDIA_HUB_ORIGIN", "https://hub.jdr.yvenat.eu"), secret, transport=transport,
                    development=development)
 
-    async def __call__(self, universe_ref, campaign_ref):
+    async def __call__(self, universe_ref, campaign_ref, subject_ref=None):
         match = UNIVERSE.fullmatch(universe_ref or "")
         if match is None:
             return None
         try:
             token = await self.token()
-            params = {"campaign_ref": campaign_ref} if campaign_ref else None
+            params = {"campaign_ref": campaign_ref} if campaign_ref else {}
+            if SUBJECT.fullmatch(subject_ref or ""):
+                params["subject_ref"] = subject_ref
             request_id = current_request_id()
             async with httpx.AsyncClient(timeout=self.timeout, trust_env=False, follow_redirects=False,
                                          transport=self.transport) as client:
                 response = await client.get(
-                    f"{self.origin}/api/v1/universes/{quote(match.group(1))}/art-direction/generation", params=params,
+                    f"{self.origin}/api/v1/universes/{quote(match.group(1))}/art-direction/generation", params=params or None,
                     headers={"Authorization": "Bearer " + token, **({"X-Request-ID": request_id} if request_id else {})})
             if response.status_code != 200 or len(response.content) > MAX_RESPONSE_BYTES:
                 raise ValueError(f"status {response.status_code}")
