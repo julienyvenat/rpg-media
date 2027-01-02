@@ -39,10 +39,12 @@ from .personal import PersonalModel, PersonalReservation, credential_cipher, per
 from rpg_media.providers.personal_image import PersonalImageProvider, validate_personal_key
 
 
-PRIORITIES = {"normal": 0, "anticipated": 1}
 # CDC Musique générée en local (MG-3, ID-11) : la musique passe après tout job voix ou image, jamais pendant une partie.
 # Le portrait animé (identité des PNJ, ID-14) aussi : il suit la génération par lot, la nuit, jamais en direct.
 MUSIC_PRIORITY = -1
+# « background » (direction artistique par univers, lot 4, §7) : images regénérées après un changement de style, au même
+# rang que la musique, et retenues comme elle pendant une partie sur le PC de calcul.
+PRIORITIES = {"normal": 0, "anticipated": 1, "background": MUSIC_PRIORITY}
 BACKGROUND_KINDS = ("music", "animation")
 MUSIC_HOLD_SECONDS = 60.0  # partie en cours : la musique attend, le hub est relu au plus une fois par minute
 
@@ -75,7 +77,7 @@ class Generation(BaseModel):
     provenance: dict = Field(default_factory=dict)
     # CDC Accès rapide aux tables, lot 5 (ART-15) : hors de l'empreinte, une demande anticipée et la demande réelle
     # qui la suit donnent le même job.
-    priority: Literal["normal", "anticipated"] = "normal"
+    priority: Literal["normal", "anticipated", "background"] = "normal"
 
     @model_validator(mode="after")
     def bounded_provenance(self):
@@ -985,6 +987,12 @@ class JobQueue:
                     return False
                 await asyncio.to_thread(self.finish,job.id,assets=assets,actual=0)
                 return True
+            if payload.get("kind")=="image" and job.priority<0 and isinstance(provider,LocalGpu) \
+                    and not await self.game_activity.free():
+                # Regénération après un changement de style (priorité « background ») : jamais pendant une partie.
+                self.background_hold=time.monotonic()+MUSIC_HOLD_SECONDS
+                await asyncio.to_thread(self.requeue,job.id,back=True)
+                return False
             if payload.get("kind")=="sound":
                 sent=True
                 assets=await self.sound_assets(job,payload,provider)

@@ -18,7 +18,9 @@ reste comptée.
 voir [préparation](preparation.md)) : tout autre demandeur reçoit `forbidden`, un joueur ne double jamais la file. Le worker, seul sur la carte graphique, prend d'abord les jobs
 anticipés, puis les autres, puis la musique générée et les portraits animés (priorité −1, [musique](music.md),
 [portrait animé](local-gpu.md#portrait-animé-dune-réplique-cdc-identité-des-pnj-v12-id-14) : jamais pendant une partie,
-le job attend alors en file), chacun dans l'ordre d'arrivée. La priorité reste hors de l'empreinte : la demande réelle
+le job attend alors en file) et les images en priorité `background` (regénérées après un changement de style de
+l'univers, direction artistique par univers, lot 4, §7 : même rang que la musique, et sur le PC de calcul elles attendent
+aussi la fin de la partie), chacun dans l'ordre d'arrivée. La priorité reste hors de l'empreinte : la demande réelle
 qui suit une demande anticipée retrouve le même job, et une demande anticipée fait passer devant un job ordinaire
 identique encore en file (jamais l'inverse). La voix en direct de la table (`/api/v1/speech/live`) ne passe pas par
 cette file : elle n'attend jamais un job, anticipé ou non. Le service n'a pas de transcription vocale ; quand elle
