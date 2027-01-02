@@ -37,7 +37,8 @@ Aucun prompt image, identité interne ni credential dans la réponse.
 Les corps de `POST /api/v1/images`, `/speech` et `/sounds` acceptent `priority` (`normal` par défaut, ou
 `anticipated` : génération anticipée servie avant les autres, ou `background` : image regénérée après un changement de
 style, servie après les autres et jamais pendant une partie sur le PC de calcul ; les deux réservées au service de
-préparation `media:prepare`, 403 sinon ; voir [jobs](jobs.md)) ; la vue du job la rend (`background` pour une image
+préparation `media:prepare`, 403 sinon ; voir [jobs](jobs.md) ; characters obtient aussi `background` par
+`/api/v1/character-portraits/restyle`, voir [portraits des personnages](character-portrait-ownership.md)) ; la vue du job la rend (`background` pour une image
 seulement : la musique et les portraits animés, au même rang, restent `normal` dans la vue).
 
 `POST /api/v1/assets/art-directions` exige `media:read` et le compte `service/codex` (403 sinon ; direction artistique par

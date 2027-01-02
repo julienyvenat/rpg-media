@@ -647,9 +647,13 @@ class JobQueue:
 
     async def submit(self, generation: Generation, principal: dict, *, delegator: dict | None = None) -> Job:
         prepare = await self.authorize(principal, generation.campaign_ref, submitting=True) == "prepare"
-        if (generation.priority != "normal" or generation.music is not None or generation.animation is not None) and not prepare:
+        restyle = (generation.priority == "background" and generation.image is not None
+                   and (delegator or {}).get("sub") == "service/characters")
+        if (generation.priority != "normal" or generation.music is not None or generation.animation is not None) \
+                and not prepare and not restyle:
             # Seule la préparation (service media:prepare) passe devant la file, génère de la musique (MG-3) ou anime
-            # un portrait (ID-14).
+            # un portrait (ID-14). Characters fait refaire un portrait au style de l'univers en arrière-plan
+            # (direction artistique par univers, lot 5 : jamais devant la file).
             raise JobError("forbidden")
         if generation.music is not None and generation.music.song is not None and principal.get("sub") != SONG_SUBMITTER:
             # Chansons (lot 5, MG-13) : seul le codex, qui tient la validation des paroles par le créateur, les soumet.

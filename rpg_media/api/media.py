@@ -16,6 +16,7 @@ from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitP
     CharacterPortraitGeneration, CharacterRevealedPortraitCheck, CharacterRevealedPortraitProof,
     CharacterRevealedPortraitBatch, CharacterRevealedPortraitBatchProof,
     character_portrait_job, character_portrait_owner, submit_character_portrait, verify_character_portrait,
+    CharacterPortraitRestyle, restyle_character_portrait,
     verify_character_revealed_portrait, character_revealed_portraits_status)
 from rpg_media.core.universe_maps import (UniverseMapCheck, UniverseMapGeneration, UniverseWallDetection,
     detect_universe_walls, submit_universe_map, universe_map_asset, universe_map_job)
@@ -185,6 +186,14 @@ def register_routes(app, queue, store):
     async def character_portrait_generate(body:CharacterPortraitGeneration,response:Response,
                                           principal=Depends(generate_principal)):
         job = await submit_character_portrait(body, principal, queue)
+        response.headers['Cache-Control'] = 'no-store'
+        return job_view(job, queue)
+
+    @app.post('/api/v1/character-portraits/restyle', status_code=202,
+              response_model=JobView, response_model_exclude_unset=True)
+    async def character_portrait_restyle(body:CharacterPortraitRestyle,response:Response,
+                                         principal=Depends(generate_principal)):
+        job = await restyle_character_portrait(body, principal, queue)
         response.headers['Cache-Control'] = 'no-store'
         return job_view(job, queue)
 
