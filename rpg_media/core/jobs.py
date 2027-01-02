@@ -66,6 +66,10 @@ class Generation(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     campaign_ref: str | None = Field(default=None, pattern=r"^campaign/[a-zA-Z0-9_-]+$", max_length=200)
     universe_ref: str | None = Field(default=None, max_length=300)
+    # CDC Direction artistique par univers, lot 3 (DAU-12) : PNJ, lieu ou scène dont on génère l'image, pour sa précision
+    # de style. Hors de l'empreinte : seule une précision lue y entre (art_direction.py).
+    subject_ref: str | None = Field(default=None, pattern=r"^codex:(npc|location|scene)/[a-z0-9]+(?:[_-][a-z0-9]+)*$",
+                                    max_length=300)
     style_id: str | None = Field(default=None, max_length=200)
     personal_model_id: str | None = Field(default=None, pattern=r"^[a-f0-9-]{36}$")
     provenance: dict = Field(default_factory=dict)
@@ -77,7 +81,7 @@ class Generation(BaseModel):
     def bounded_provenance(self):
         if [self.image, self.speech, self.sound, self.music, self.animation].count(None) != 4:
             raise ValueError("Exactly one generation kind required")
-        if self.image is None and self.style_id is not None:
+        if self.image is None and (self.style_id is not None or self.subject_ref is not None):
             raise ValueError("Image style cannot apply to speech")
         encoded = json.dumps(self.provenance, allow_nan=False)
         if len(encoded.encode()) > 16384:
@@ -567,6 +571,10 @@ class JobQueue:
             if not isinstance(provider,ImageProvider):
                 raise JobError("unsupported_operation")
             image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref, art)
+            if art is not None and art.precision is not None and len(image.prompt) > PROMPT_MAX:
+                # Trop longue avec la précision de l'élément (lot 3) : la fiche seule, puis la charte.
+                art = art.without_precision()
+                image, style = self.styles.apply(generation.image, generation.style_id, generation.universe_ref, art)
             if art is not None and len(image.prompt) > PROMPT_MAX:
                 # §7 : une demande que la charte accepte n'échoue jamais à cause de la fiche ; trop longue avec elle,
                 # elle part sous la charte.
@@ -664,8 +672,14 @@ class JobQueue:
         if generation.image is not None and generation.universe_ref and (
                 principal.get("token_use") == "service" or generation.campaign_ref
                 or (delegator or {}).get("sub") == "service/codex"):
+            # Précision de l'élément (lot 3) : jamais pour un joueur, qui lirait dans son image la précision d'un PNJ
+            # caché et sonderait son existence par l'empreinte du job (§7). Sans subject_ref, l'appel du lot 1.
+            subject = generation.subject_ref if generation.subject_ref and (
+                principal.get("token_use") == "service" or (delegator or {}).get("sub") == "service/codex"
+                or (principal.get("campaigns") or {}).get(generation.campaign_ref) == "gm") else None
             try:
-                art = await self.art_directions(generation.universe_ref, generation.campaign_ref)
+                art = await self.art_directions(generation.universe_ref, generation.campaign_ref,
+                                                **({"subject_ref": subject} if subject else {}))
             except Exception:
                 art = None  # §7 Repli : sans fiche lisible, la charte commune
         provider, requests, payload, fingerprint = self.prepared(generation, principal, provider, art)

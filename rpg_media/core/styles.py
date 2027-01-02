@@ -75,7 +75,8 @@ class StyleCatalog:
                 and (type is None or s.supported_types is None or type in s.supported_types)]
 
     def apply(self, request: ImageRequest, style_id: str | None, universe_ref=None, art=None):
-        """`art` : fiche de l'univers (art_direction.py) ; elle remplace le rendu du style, jamais son type de vue."""
+        """`art` : fiche de l'univers (art_direction.py) ; elle remplace le rendu du style, jamais son type de vue. Une
+        précision qui complète une fiche vide s'ajoute au style."""
         style_id = style_id or DEFAULT_STYLES.get(request.type)
         style = None
         if style_id is not None:
@@ -83,10 +84,11 @@ class StyleCatalog:
             if not choices:
                 raise ProviderError("style_not_found")
             style=next((s for s in choices if s.universe_ref==universe_ref),choices[0])
-        if art is not None:
+        if art is not None and (art.replaces_charter or style is None):
             prompt=" ".join(part for part in (style.view if style else None, compose(art), request.prompt) if part)
         elif style is not None:
-            prompt=style.prompt_template.format(prompt=request.prompt)
+            # Fiche vide et précision qui complète (lot 3) : elle s'ajoute à la charte, devant la demande.
+            prompt=style.prompt_template.format(prompt=" ".join(part for part in (compose(art) if art else None, request.prompt) if part))
         else:
             return request, None
         return request.model_copy(update={"prompt":prompt}), style

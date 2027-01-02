@@ -108,6 +108,20 @@ le client `media` du hub doit avoir ce grant. Timeout 3 s.
   l'image, comme il en voit déjà le style.
 - Demande trop longue avec la fiche (prompt de plus de 10 000 caractères) : la
   charte, jamais d'échec à cause de la fiche.
+- Précision de style d'un élément (lot 3, DAU-12) : `subject_ref` facultatif
+  (`codex:npc/<slug>`, `codex:location/<slug>` ou `codex:scene/<slug>`, images
+  seulement) est transmis au codex (`…/generation?subject_ref=…`) aux mêmes
+  conditions que la fiche, sauf pour un joueur (jamais de précision : elle
+  trahirait un PNJ caché, dans l'image ou par l'empreinte du job).
+  `complete` ajoute `Subject style: <précision>.` après la fiche (à la charte
+  si la fiche est vide) ; `replace` prend la place de la partie « images » de
+  la fiche pour cet élément (le type de vue des cartes reste). Révision, mode et
+  empreinte de la précision entrent dans `art_direction` de l'empreinte du job,
+  jamais son texte ; une vue d'asset n'en montre rien (`art_direction: null`
+  quand seule la précision s'est appliquée). Sans `subject_ref`, ou sans
+  précision pour l'élément, payload et empreinte sont ceux d'avant le lot.
+  Précision invalide ou élément inconnu : la fiche seule ; trop longue avec la
+  précision : la fiche seule, puis la charte.
 - Voix, musique et sons ne lisent pas encore la fiche ; les portraits de
   personnages délégués par rpg-characters non plus (ils ne donnent pas
   d'`universe_ref`, comme avant ce lot).

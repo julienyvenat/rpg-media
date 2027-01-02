@@ -92,7 +92,8 @@ def asset_view(asset, lang="en", principal=None):
     data['display_title']=asset.title.get(lang) or asset.title.get('en')
     # DAU-8 : version de la fiche de l'univers suivie par l'image (jamais son texte) ; None : la charte commune.
     used=asset.generation_parameters.get('art_direction')
-    data['art_direction']={'revision':used['revision'],'source':used['source']} if used else None
+    # Précision seule (lot 3, fiche vide) : rien, son existence ne sort pas non plus.
+    data['art_direction']={'revision':used['revision'],'source':used['source']} if used and used.get('revision') is not None else None
     return data
 
 
