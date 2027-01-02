@@ -140,3 +140,13 @@ def test_a_player_cannot_use_background_priority_directly(portraits):
             "priority": "background"}
     assert client.post("/api/v1/images", json=body,
                        headers=headers(key, role="player", scope="media:generate")).status_code == 403
+
+
+def test_restyle_under_an_unchanged_sheet_gives_back_the_original_job(portraits):
+    """Portrait déjà fait à la fiche courante : le restyle rend son propre job, characters n'a rien à proposer."""
+    client, key, _ = portraits
+    original = generate(client, key, universe_ref=UNIVERSE)
+    asset = finished(client, original.json()["id"])
+    again = restyle(client, key, asset.id)
+    assert again.status_code == 202 and again.json()["id"] == original.json()["id"]
+    assert again.json()["asset_ids"] == [asset.id]

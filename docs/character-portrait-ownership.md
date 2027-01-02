@@ -100,7 +100,8 @@ du Hub :
 L'asset doit être un portrait PNG/JPEG de ce propriétaire et de cette campagne, produit par un job
 terminé. Le nouveau job reprend la demande d'origine de ce job (le texte saisi, pas la consigne
 finale habillée par la charte ou une ancienne fiche), avec la fiche courante, en priorité
-`background` (derrière la file, jamais pendant une partie sur le PC de calcul). Réponse `202` :
+`background` (derrière la file, jamais pendant une partie sur le PC de calcul). Comme tout portrait du
+joueur, le job compte dans son quota quotidien et dans celui de la campagne. Réponse `202` :
 le `JobView` habituel, `no-store`, sans prompt. Une fiche inchangée depuis le portrait rend le même
 job que lui : characters n'a alors rien à proposer. Refus : `404` uniforme (asset absent, d'un
 autre propriétaire ou d'une autre campagne, sans job d'origine) ; `403` comme `/jobs` ; `422`
