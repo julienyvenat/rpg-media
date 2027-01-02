@@ -72,7 +72,7 @@ class JobView(BaseModel):
     # CDC Messages d'erreur guidés, lot 2 : le job qui regénère ce job en échec.
     regenerated_by: str | None = None
     # CDC Accès rapide aux tables, lot 5 : « anticipated » passe devant les jobs ordinaires et s'annule tant qu'il attend.
-    priority: Literal['normal','anticipated'] = 'normal'
+    priority: Literal['normal','anticipated','background'] = 'normal'
 
 
 class StyleView(BaseModel):

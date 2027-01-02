@@ -470,3 +470,117 @@ def test_a_player_never_gets_a_precision(media):
     assert plain.status_code == aimed.status_code == 202, aimed.text
     assert aimed.json()["id"] == plain.json()["id"] and reader.calls == [(UNIVERSE, "campaign/alpha")] * 2
     assert "scar" not in stored(client, aimed.json()["id"])["image"]["prompt"].lower()
+
+
+# ---- Lot 4 (DAU-13 à DAU-15, §7 Coût et charge GPU) : révisions par image pour le codex, regénération en arrière-plan ----
+def codex_headers(key, sub="service/codex", scope="media:read"):
+    return headers(key, sub=sub, token_use="service", roles=["service"], campaigns={}, scope=scope)
+
+
+def made(client, key, **changes):
+    response = submit(client, key, **changes)
+    assert response.status_code == 202, response.text
+    asyncio.run(client.app.state.queue.run_one())
+    job = client.get(response.headers["location"], headers=headers(key, role="gm")).json()
+    return job["asset_ids"][0]
+
+
+def test_the_codex_reads_the_sheet_revision_of_each_image_of_its_universe(media):
+    client, key, reader = media
+    gothic = made(client, key)
+    reader.value = lambda subject: GOTHIC | ({"precision": {"element_id": "npc/keeper", "mode": "complete", "revision": 2,
+                                                             "text": {"fr": "Cicatrice secrète"}}} if subject else {})
+    precise = made(client, key, subject_ref="codex:npc/keeper", image={"type": "portrait", "prompt": "Keeper",
+                                                                        "width": 64, "height": 64})
+    reader.value = None
+    charter = made(client, key, image={"type": "portrait", "prompt": "No sheet", "width": 64, "height": 64})
+    elsewhere = made(client, key, universe_ref="codex:universe/autre",
+                     image={"type": "portrait", "prompt": "Elsewhere", "width": 64, "height": 64})
+    unknown = "asset/00000000-0000-4000-8000-000000000000"
+    body = {"universe_ref": UNIVERSE, "asset_ids": [gothic, precise, charter, elsewhere, unknown]}
+    response = client.post("/api/v1/assets/art-directions", json=body, headers=codex_headers(key))
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"items": {
+        gothic: {"revision": 3, "source": "universe", "precision_revision": None},
+        precise: {"revision": 3, "source": "universe", "precision_revision": 2},
+        charter: None}}  # autre univers et inconnu : absents
+    assert "Cicatrice" not in response.text and "engraving" not in response.text.lower()
+    # Réservée au codex : ni un MJ, ni un autre service, ni un codex sans media:read.
+    for who in (headers(key, role="gm"), codex_headers(key, sub="service/table"), codex_headers(key, sub="service/gm-agents"),
+                codex_headers(key, scope="media:generate")):
+        assert client.post("/api/v1/assets/art-directions", json=body, headers=who).status_code == 403
+    for wrong in ({**body, "asset_ids": ["asset/../x"]}, {**body, "universe_ref": "universe/brumes"},
+                  {**body, "asset_ids": [unknown] * 501}, {**body, "extra": 1}):
+        assert client.post("/api/v1/assets/art-directions", json=wrong, headers=codex_headers(key)).status_code == 422
+
+
+class Activity:
+    def __init__(self, free=True):
+        self.value = free
+
+    async def free(self):
+        return self.value
+
+
+class Gpu:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, request):
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        body = json.loads(request.content)
+        self.calls.append(body["prompt"])
+        import io
+        from PIL import Image
+        output = io.BytesIO()
+        Image.new("RGB", (body["width"], body["height"]), (9, 9, 9)).save(output, format="PNG")
+        return httpx.Response(200, content=output.getvalue(), headers={"content-type": "image/png"})
+
+
+@pytest.fixture
+def gpu_queue(settings):  # noqa: F811
+    from rpg_media.core.jobs import JobQueue
+    from rpg_media.core.storage import AssetStore
+    from rpg_media.providers.local_gpu import LocalImageProvider
+
+    async def membership(principal, campaign):
+        return principal["campaigns"].get(campaign) if campaign else "active"
+    store, gpu, activity = AssetStore(settings), Gpu(), Activity()
+    queue = JobQueue(store, {"local-image": LocalImageProvider(url="http://gpu:8090", transport=httpx.MockTransport(gpu))},
+                     membership=membership, game_activity=activity)
+    yield queue, gpu, activity
+    store.close()
+
+
+def restyled(prompt, **changes):
+    from rpg_media.core.jobs import Generation
+    return Generation(image={"type": "portrait", "prompt": prompt, "width": 1024, "height": 1024}, provider="local-image",
+                      universe_ref=UNIVERSE, **changes)
+
+
+PREPARER = {"sub": "service/gm-agents", "token_use": "service", "campaigns": {},
+            "scope": ["media:read", "media:generate", "media:prepare"]}
+
+
+def test_images_regenerated_after_a_style_change_wait_for_the_end_of_the_game(gpu_queue):
+    """§7 : « Tout regénérer » passe par la file, après les autres images, et jamais pendant une partie sur le PC."""
+    from rpg_media.core.jobs import JobError
+    queue, gpu, activity = gpu_queue
+    background = asyncio.run(queue.submit(restyled("Old keeper", priority="background"), PREPARER))
+    assert background.priority < 0
+    with pytest.raises(JobError, match="forbidden"):
+        asyncio.run(queue.submit(restyled("Jump", priority="background"),
+                                 {"sub": "user/alice", "token_use": "user", "campaigns": {}, "scope": ["media:generate"]}))
+    activity.value = False  # partie en cours
+    assert asyncio.run(queue.run_one()) is False and gpu.calls == []
+    with Session(queue.store.engine) as session:
+        assert session.get(Job, background.id).status == "queued"
+    ordinary = asyncio.run(queue.submit(restyled("Harbor"), PREPARER))
+    assert asyncio.run(queue.run_one()) is True and gpu.calls == ["Harbor"]  # l'image ordinaire passe, même en partie
+    assert asyncio.run(queue.run_one()) is False  # la regénération attend encore (relecture de la partie différée)
+    activity.value, queue.background_hold = True, 0.0  # partie finie
+    assert asyncio.run(queue.run_one()) is True and gpu.calls == ["Harbor", "Old keeper"]
+    with Session(queue.store.engine) as session:
+        assert session.get(Job, background.id).status == "done" and session.get(Job, ordinary.id).status == "done"

@@ -5,12 +5,12 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlmodel import Session, select
 
 from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation, JobError
-from rpg_media.core.models import BudgetReservation
+from rpg_media.core.models import Asset, BudgetReservation
 from rpg_media.core.personal import PersonalInput
 from rpg_media.core.ownership import (CharacterPortraitCheck, CharacterPortraitProof,
     CharacterPortraitGeneration, CharacterRevealedPortraitCheck, CharacterRevealedPortraitProof,
@@ -97,6 +97,27 @@ def asset_view(asset, lang="en", principal=None):
     return data
 
 
+class ArtDirectionsRead(BaseModel):
+    """Changement de style (direction artistique par univers, lot 4) : révisions de fiche de plusieurs images d'un univers."""
+    model_config=ConfigDict(extra='forbid')
+    universe_ref:str=Field(pattern=r'^codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$',max_length=300)
+    asset_ids:list[str]=Field(max_length=500)
+
+    @field_validator('asset_ids')
+    @classmethod
+    def canonical(cls,values):
+        return ['asset/'+str(UUID(value.removeprefix('asset/'))) if value.startswith('asset/') else value for value in values]
+
+
+def art_direction_used(asset):
+    """Révision de la fiche, fiche lue et révision de la précision de l'élément (DAU-8, lot 3), jamais leur texte."""
+    used=asset.generation_parameters.get('art_direction')
+    if not isinstance(used,dict):
+        return None
+    precision=used.get('precision') if isinstance(used.get('precision'),dict) else {}
+    return {'revision':used.get('revision'),'source':used.get('source'),'precision_revision':precision.get('revision')}
+
+
 class Regeneration(BaseModel):
     model_config=ConfigDict(extra='forbid')
     # Campagne attendue : un job d'une autre campagne répond 404, sans rien relancer.
@@ -110,7 +131,7 @@ def job_view(job,queue):
             "created_at":timestamp(job.created_at),"updated_at":timestamp(job.updated_at),
             "provider":job.request['provider_name'],"model":job.request['model'],
             "cost_estimate":{"amount":str(Decimal(reservation.estimated_eur_micros)/1000000),"currency":"EUR"},
-            "priority":"anticipated" if job.priority > 0 else "normal"}
+            "priority":"anticipated" if job.priority > 0 else "background" if job.priority < 0 and job.request.get('kind')=='image' else "normal"}
     if job.request.get("regenerated_by"):
         result["regenerated_by"]=job.request["regenerated_by"]
     if job.request.get("personal_model_id"):
@@ -377,6 +398,18 @@ def register_routes(app, queue, store):
                                limit=limit,offset=offset)
         response.headers['Cache-Control']='no-store'
         return {"items":[asset_view(asset,lang,principal) for asset in items],"total":total,"limit":limit,"offset":offset}
+
+    @app.post('/api/v1/assets/art-directions')
+    def art_directions(body:ArtDirectionsRead,response:Response,principal=Depends(read_principal)):
+        """Réservée au codex (`service/codex`), qui montre au créateur les images de son univers au style précédent : seules
+        les images de cet univers répondent, avec des révisions, jamais un texte de fiche ni de précision."""
+        if principal.get('token_use')!='service' or principal.get('sub')!='service/codex':
+            raise HTTPException(403)
+        response.headers['Cache-Control']='no-store'
+        wanted=[value for value in dict.fromkeys(body.asset_ids) if value.startswith('asset/')]
+        with Session(store.engine) as session:
+            assets=session.exec(select(Asset).where(Asset.id.in_(wanted),Asset.universe_ref==body.universe_ref)).all() if wanted else []
+        return {"items":{asset.id:art_direction_used(asset) for asset in assets}}
 
     @app.get('/api/v1/styles',response_model=StylePage)
     def styles(response:Response,universe_ref:str|None=Query(default=None,max_length=300),

@@ -35,8 +35,17 @@ model et cost_estimate en EUR. Un job vocal terminé expose ses segments
 Aucun prompt image, identité interne ni credential dans la réponse.
 
 Les corps de `POST /api/v1/images`, `/speech` et `/sounds` acceptent `priority` (`normal` par défaut, ou
-`anticipated` : génération anticipée servie avant les autres, réservée au service de préparation `media:prepare`, 403
-sinon ; voir [jobs](jobs.md)) ; la vue du job la rend.
+`anticipated` : génération anticipée servie avant les autres, ou `background` : image regénérée après un changement de
+style, servie après les autres et jamais pendant une partie sur le PC de calcul ; les deux réservées au service de
+préparation `media:prepare`, 403 sinon ; voir [jobs](jobs.md)) ; la vue du job la rend (`background` pour une image
+seulement : la musique et les portraits animés, au même rang, restent `normal` dans la vue).
+
+`POST /api/v1/assets/art-directions` exige `media:read` et le compte `service/codex` (403 sinon ; direction artistique par
+univers, lot 4) : `{"universe_ref": "codex:universe/<slug>", "asset_ids": ["asset/<uuid>", …]}` (500 au plus) rend
+`{"items": {"asset/<uuid>": {"revision": 3, "source": "universe", "precision_revision": 2} | null}}`, la révision de la
+fiche et de la précision de l'élément avec lesquelles chaque image a été faite (DAU-8 ; `null` : sous la charte commune).
+Un asset inconnu ou d'un autre univers est absent de la réponse ; jamais le texte d'une fiche ni d'une précision. Le codex
+montre ainsi au créateur les images de son univers au style précédent.
 `POST /api/v1/jobs/{uuid}/cancel` exige `media:generate` (CDC « Accès rapide aux tables », lot 5) : le demandeur annule
 son job anticipé tant qu'il attend en file (200, `status: failed`, `error_code: cancelled`, réservation rendue). Déjà en
 cours ou fait : rendu tel quel. Job ordinaire : 422 `not_cancellable`. Job inconnu ou d'un autre demandeur : 404.
