@@ -81,6 +81,33 @@ gratuit avant la mise en file. Le worker recontrôle modèle, prix nul et autori
 avant l'appel externe. Si aucun modèle gratuit n'est disponible, l'appel échoue ;
 Characters doit laisser l'utilisateur continuer sans portrait généré.
 
+Direction artistique par univers, lot 5 (DAU-6) : le corps accepte aussi `universe_ref`
+(`codex:universe/<slug>`, facultatif). Characters le tire de la fiche du personnage, qu'il a
+rattachée à l'univers de sa campagne ; il exige donc `campaign_ref` (422 sinon). La fiche de
+l'univers et sa révision s'appliquent comme pour les autres images de campagne (la révision est
+gardée dans `generation_parameters.art_direction` de l'asset, DAU-8). Sans univers : la charte.
+
+`POST /api/v1/character-portraits/restyle` (lot 5, DAU-16) refait un portrait existant au style
+courant de l'univers, pour que characters le propose au joueur. Même jeton que `/jobs`
+(`service/characters`, `media:generate`) et mêmes contrôles du service et du propriétaire auprès
+du Hub :
+
+```json
+{"owner_sub":"user/alice","campaign_ref":"campaign/alpha","universe_ref":"codex:universe/brumes",
+ "asset_ref":"media:asset/00000000-0000-0000-0000-000000000000"}
+```
+
+L'asset doit être un portrait PNG/JPEG de ce propriétaire et de cette campagne, produit par un job
+terminé. Le nouveau job reprend la demande d'origine de ce job (le texte saisi, pas la consigne
+finale habillée par la charte ou une ancienne fiche), avec la fiche courante, en priorité
+`background` (derrière la file, jamais pendant une partie sur le PC de calcul). Réponse `202` :
+le `JobView` habituel, `no-store`, sans prompt. Une fiche inchangée depuis le portrait rend le même
+job que lui : characters n'a alors rien à proposer. Refus : `404` uniforme (asset absent, d'un
+autre propriétaire ou d'une autre campagne, sans job d'origine) ; `403` comme `/jobs` ; `422`
+`art_direction_unavailable` si la fiche de l'univers n'est pas lisible (aucun job n'est créé). Le
+nouveau portrait appartient au même propriétaire et à la même campagne : `/choices`,
+`/status`, `character-portrait-file` et `verify-character-portrait` s'y appliquent sans changement.
+
 `POST /api/v1/character-portraits/jobs/{uuid}/status` reçoit :
 
 ```json

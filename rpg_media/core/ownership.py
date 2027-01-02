@@ -55,8 +55,21 @@ class CharacterRevealedPortraitBatchProof(BaseModel):
     revealed_asset_refs: list[str]
 
 
+UNIVERSE_REF = r'^codex:universe/[a-z0-9]+(?:[_-][a-z0-9]+)*$'
+
+
 class CharacterPortraitGeneration(CharacterPortraitCheck):
     image: ImageRequest
+    # Direction artistique par univers, lot 5 (DAU-6) : l'univers de la fiche du personnage, que characters a vérifié
+    # lié à sa campagne. La fiche de l'univers s'applique alors comme aux autres images de campagne.
+    universe_ref: StrictStr | None = Field(default=None, max_length=128, pattern=UNIVERSE_REF)
+
+
+class CharacterPortraitRestyle(CharacterPortraitCheck):
+    """Lot 5 (DAU-16) : refaire un portrait existant au style courant de l'univers, pour le proposer au joueur."""
+    campaign_ref: StrictStr = Field(max_length=128, pattern=r'^campaign/[a-z0-9]+(?:[_-][a-z0-9]+)*$')
+    universe_ref: StrictStr = Field(max_length=128, pattern=UNIVERSE_REF)
+    asset_ref: CharacterAssetRef
 
 
 async def character_portrait_owner(body, principal, queue, *, generate=False):
@@ -88,8 +101,11 @@ async def character_portrait_owner(body, principal, queue, *, generate=False):
     return owner
 
 
-async def submit_character_portrait(body, principal, queue):
+async def submit_character_portrait(body, principal, queue, *, priority='normal'):
     if body.image.type != 'portrait' or body.image.grid is not None:
+        raise HTTPException(422)
+    if body.universe_ref is not None and body.campaign_ref is None:
+        # Characters ne rattache un univers qu'à un personnage de campagne ; hors campagne, aucun lien n'est prouvé (§7).
         raise HTTPException(422)
     owner = await character_portrait_owner(body, principal, queue, generate=True)
     policy = queue.image_policy(body.campaign_ref)
@@ -101,10 +117,38 @@ async def submit_character_portrait(body, principal, queue):
         raise JobError('cost_not_free')
     # submit repeats the live owner check and applies its normal quota and zero-budget limits.
     generation = Generation(image=body.image, provider='openrouter-image', model=model,
-                            campaign_ref=body.campaign_ref)
+                            campaign_ref=body.campaign_ref, universe_ref=body.universe_ref, priority=priority)
     delegation = {'sub': 'service/characters', 'token_use': 'service',
                   'campaigns': {body.campaign_ref:'gm'} if body.campaign_ref else {}}
     return await queue.submit(generation, owner, delegator=delegation)
+
+
+async def restyle_character_portrait(body, principal, queue):
+    """Le même portrait, à la fiche courante de l'univers, en priorité `background` ; le prompt n'est jamais rendu."""
+    await character_portrait_owner(body, principal, queue, generate=True)
+    asset_id = body.asset_ref.removeprefix('media:')
+    with Session(queue.store.engine) as session:
+        asset = session.get(Asset, asset_id)
+        if (asset is None or asset.owner_sub != body.owner_sub or asset.campaign_ref != body.campaign_ref
+                or asset.type != 'portrait' or asset.mime not in ('image/png', 'image/jpeg')):
+            raise HTTPException(404)
+        jobs = session.exec(select(Job).where(
+            Job.request_fingerprint == asset.request_fingerprint, Job.owner_sub == asset.owner_sub,
+            Job.campaign_ref == asset.campaign_ref, Job.status == 'done')).all()
+        source = next((job.request for job in jobs if asset.id in job.asset_ids), None)
+    # La demande d'origine, avant la charte ou la fiche qui l'ont habillée (Asset.prompt est la consigne finale).
+    image = (source or {}).get('image') or {}
+    prompt = (source or {}).get('input_prompt')
+    if source is None or source.get('kind') != 'image' or not isinstance(prompt, str) or not prompt:
+        raise HTTPException(404)
+    if await queue.art_directions(body.universe_ref, body.campaign_ref) is None:
+        # Sans fiche lisible, le portrait refait serait sous la charte : rien de nouveau à proposer au joueur.
+        raise JobError('art_direction_unavailable')
+    request = ImageRequest(type='portrait', prompt=prompt, width=image.get('width', 1024),
+                           height=image.get('height', 1024), lang=image.get('lang', 'en'))
+    generation = CharacterPortraitGeneration(owner_sub=body.owner_sub, campaign_ref=body.campaign_ref,
+                                             universe_ref=body.universe_ref, image=request)
+    return await submit_character_portrait(generation, principal, queue, priority='background')
 
 
 async def character_portrait_job(ident, body, principal, queue):
