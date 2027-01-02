@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from rpg_media.core.auth import generate_principal, read_principal
 from rpg_media.core.jobs import CampaignPolicyPatch, Generation, JobError
@@ -408,7 +408,7 @@ def register_routes(app, queue, store):
         response.headers['Cache-Control']='no-store'
         wanted=[value for value in dict.fromkeys(body.asset_ids) if value.startswith('asset/')]
         with Session(store.engine) as session:
-            assets=session.exec(select(Asset).where(Asset.id.in_(wanted),Asset.universe_ref==body.universe_ref)).all() if wanted else []
+            assets=session.exec(select(Asset).where(col(Asset.id).in_(wanted),Asset.universe_ref==body.universe_ref)).all() if wanted else []
         return {"items":{asset.id:art_direction_used(asset) for asset in assets}}
 
     @app.get('/api/v1/styles',response_model=StylePage)
