@@ -406,9 +406,10 @@ def test_an_unreachable_codex_or_unknown_element_keeps_the_generation_going(medi
     assert "art_direction" not in request
 
 
-def test_a_precision_that_would_overflow_the_prompt_leaves_the_sheet_alone(media):
+@pytest.mark.parametrize("mode", ["complete", "replace"])
+def test_a_precision_that_would_overflow_the_prompt_leaves_the_sheet_alone(media, mode):
     client, key, reader = media
-    reader.value = precise(text={"en": "y" * 2000})
+    reader.value = precise(text={"en": "y" * 2000}, mode=mode)
     prompt = "x" * 9800
     response = submit(client, key, subject_ref="codex:npc/keeper",
                       image={"type": "portrait", "prompt": prompt, "width": 64, "height": 64})

@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -88,6 +88,7 @@ class ArtDirection:
     palette: tuple[str, ...]
     avoid: str | None
     precision: Precision | None = None
+    sheet: "ArtDirection | None" = None  # la fiche qu'une précision `replace` écarte : le repli si la consigne déborde
 
     @classmethod
     def read(cls, value):
@@ -106,11 +107,14 @@ class ArtDirection:
             precision = Precision(part.revision, part.mode, text) if text else None
         except (ValidationError, TypeError, ValueError):
             pass  # §7 Repli : sans précision lisible, la fiche seule
-        if sheet.revision is None or precision is not None and precision.mode == "replace":
+        full = cls(sheet.revision, sheet.source, images.style.text() if images.style else None, tuple(images.palette),
+                   images.avoid.text() if images.avoid else None)
+        if sheet.revision is None:
             art = cls(sheet.revision, sheet.source, None, (), None, precision)
+        elif precision is not None and precision.mode == "replace":
+            art = cls(sheet.revision, sheet.source, None, (), None, precision, full)
         else:
-            art = cls(sheet.revision, sheet.source, images.style.text() if images.style else None, tuple(images.palette),
-                      images.avoid.text() if images.avoid else None, precision)
+            art = replace(full, precision=precision)
         return art if art.style or art.palette or art.avoid or art.precision else None
 
     @property
@@ -120,7 +124,7 @@ class ArtDirection:
         return bool(self.style or self.palette or self.avoid or self.precision and self.precision.mode == "replace")
 
     def without_precision(self):
-        art = ArtDirection(self.revision, self.source, self.style, self.palette, self.avoid)
+        art = self.sheet or ArtDirection(self.revision, self.source, self.style, self.palette, self.avoid)
         return art if self.revision is not None and (art.style or art.palette or art.avoid) else None
 
     def used(self):
